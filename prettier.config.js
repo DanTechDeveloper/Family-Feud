@@ -1,10 +1,7 @@
-//  @ts-check
-
-/** @type {import('prettier').Config} */
-const config = {
-  semi: false,
-  singleQuote: true,
-  trailingComma: 'all',
+export default {
+    singleQuote: true,
+    semi: false,
+    tabWidth: 4,
+    trailingComma: 'all',
+    printWidth: 80,
 }
-
-export default config

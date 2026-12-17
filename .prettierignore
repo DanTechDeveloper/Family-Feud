@@ -1,3 +1,8 @@
+node_modules
+vendor
+storage
+public/build
+.data
+dist
 package-lock.json
-pnpm-lock.yaml
-yarn.lock
+composer.lock
