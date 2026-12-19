@@ -52,12 +52,14 @@ export default function GamesIndex({
         (team) => !team.used_in_session && team.members.length === 0,
     )
     const canCreate = surveys.length > 0 && eligibleTeams.length >= 2
+    const defaultTeamA = eligibleTeams[0]
+    const defaultTeamB = eligibleTeams[1]
     const { data, setData, post, processing, errors } = useForm<CreateGameForm>(
         {
             survey_id: surveys[0] ? String(surveys[0].id) : '',
             team_ids: [
-                eligibleTeams[0] ? String(eligibleTeams[0].id) : '',
-                eligibleTeams[1] ? String(eligibleTeams[1].id) : '',
+                defaultTeamA ? String(defaultTeamA.id) : '',
+                defaultTeamB ? String(defaultTeamB.id) : '',
             ],
         },
     )

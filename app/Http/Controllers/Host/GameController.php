@@ -102,7 +102,7 @@ class GameController extends Controller
     public function action(Request $request, GameSession $game): RedirectResponse
     {
         $data = $request->validate([
-            'action' => ['required', 'in:start,play,pass,reveal,strike,resolve_steal,next_question,save_buzzer_candidates'],
+            'action' => ['required', 'in:start,play,pass,reveal,assign_team,strike,resolve_steal,next_question,undo'],
             'version' => ['required', 'integer', 'min:1'],
         ]);
 
@@ -116,20 +116,29 @@ class GameController extends Controller
                 'reveal' => (function () use ($request, $game, $version) {
                     $payload = $request->validate([
                         'answer_id' => ['required', 'integer'],
-                        'team_id' => ['nullable', 'integer'],
                     ]);
 
                     return $this->gameService->revealAnswer(
                         $game,
                         (int) $payload['answer_id'],
                         $version,
-                        isset($payload['team_id']) ? (int) $payload['team_id'] : null,
+                    );
+                })(),
+                'assign_team' => (function () use ($request, $game, $version) {
+                    $payload = $request->validate([
+                        'team_id' => ['required', 'integer'],
+                    ]);
+
+                    return $this->gameService->assignTeam(
+                        $game,
+                        (int) $payload['team_id'],
+                        $version,
                     );
                 })(),
                 'strike' => $this->gameService->addStrike($game, $version),
                 'resolve_steal' => $this->resolveSteal($request, $game, $version),
                 'next_question' => $this->gameService->nextQuestion($game, $version),
-                'save_buzzer_candidates' => $this->saveBuzzerCandidates($request, $game, $version),
+                'undo' => $this->gameService->undo($game, $version),
             };
         } catch (DomainException $exception) {
             throw ValidationException::withMessages(['action' => $exception->getMessage()]);
@@ -151,20 +160,5 @@ class GameController extends Controller
             isset($data['answer_id']) ? (int) $data['answer_id'] : null,
             $version,
         );
-    }
-
-    private function saveBuzzerCandidates(Request $request, GameSession $game, int $version): void
-    {
-        $data = $request->validate([
-            'picks' => ['required', 'array'],
-            'picks.*' => ['required', 'string', 'max:100'],
-        ]);
-
-        $picks = [];
-        foreach ($data['picks'] as $teamId => $memberName) {
-            $picks[(int) $teamId] = (string) $memberName;
-        }
-
-        $this->gameService->saveBuzzerPicks($game, $picks, $version);
     }
 }

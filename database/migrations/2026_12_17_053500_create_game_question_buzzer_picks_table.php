@@ -19,7 +19,7 @@ return new class extends Migration
                 $table->string('member_name', 100);
                 $table->timestamps();
 
-                $table->unique(['game_question_id', 'game_session_team_id']);
+                $table->unique(['game_question_id', 'game_session_team_id'], 'game_question_buzzer_team_unique');
             });
         }
     }

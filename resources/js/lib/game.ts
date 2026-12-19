@@ -23,6 +23,7 @@ export function memberCountLabel(count: number): string {
 
 export function phaseLabel(phase: GamePhase): string {
     if (phase === 'awaiting_reveal') return 'Reveal answer'
+    if (phase === 'awaiting_team') return 'Who got the answer?'
     if (phase === 'awaiting_play') return 'Play or pass?'
     if (phase === 'open') return 'Open play'
     if (phase === 'steal') return 'Steal chance'

@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'last_award_amount',
     'last_award_reason',
     'version',
+    'undo_state',
     'started_at',
     'completed_at',
 ])]
@@ -38,6 +39,8 @@ class GameSession extends Model
     public const STATUS_FINISHED = 'finished';
 
     public const PHASE_AWAITING_REVEAL = 'awaiting_reveal';
+
+    public const PHASE_AWAITING_TEAM = 'awaiting_team';
 
     public const PHASE_AWAITING_PLAY = 'awaiting_play';
 
@@ -60,6 +63,7 @@ class GameSession extends Model
             'strikes' => 'integer',
             'last_award_amount' => 'integer',
             'version' => 'integer',
+            'undo_state' => 'array',
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
         ];

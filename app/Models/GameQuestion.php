@@ -30,12 +30,4 @@ class GameQuestion extends Model
     {
         return $this->hasMany(GameAnswer::class)->orderBy('position');
     }
-
-    /**
-     * @return HasMany<GameQuestionBuzzerPick, $this>
-     */
-    public function buzzerPicks(): HasMany
-    {
-        return $this->hasMany(GameQuestionBuzzerPick::class);
-    }
 }

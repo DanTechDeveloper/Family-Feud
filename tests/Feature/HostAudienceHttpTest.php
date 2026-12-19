@@ -243,18 +243,15 @@ class HostAudienceHttpTest extends TestCase
         };
 
         $post(['action' => 'bogus'])->assertSessionHasErrors('action');
+        $post(['action' => 'save_buzzer_candidates', 'picks' => []])->assertSessionHasErrors('action');
         $post(['action' => 'reveal'], $game->fresh())->assertSessionHasErrors('answer_id');
+        $post(['action' => 'assign_team'], $game->fresh())->assertSessionHasErrors('team_id');
 
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $post(['action' => 'save_buzzer_candidates', 'picks' => $picks], $game);
         $post(['action' => 'start'], $game->fresh())->assertRedirect($showUrl);
         $game->refresh();
         $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
         $this->assertSame(GameSession::PHASE_AWAITING_REVEAL, $game->phase);
-        $this->assertSame(3, $game->version);
+        $this->assertSame(2, $game->version);
 
         $staleVersion = $game->version;
         $post(['action' => 'start'], $game)->assertRedirect($showUrl);
@@ -266,12 +263,19 @@ class HostAudienceHttpTest extends TestCase
 
         $post(['action' => 'play'], $game->fresh())->assertSessionHasErrors('action');
 
-        $post(['action' => 'reveal', 'answer_id' => $answerOne->id, 'team_id' => $game->teams[0]->id], $game->fresh())->assertRedirect($showUrl);
+        $post(['action' => 'reveal', 'answer_id' => $answerOne->id], $game->fresh())->assertRedirect($showUrl);
         $game->refresh();
         $this->assertSame(35, $game->bank);
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $game->phase);
+        $this->assertNull($game->controlling_team_id);
+        $this->assertNotNull($answerOne->fresh()->revealed_at);
+
+        $post(['action' => 'play'], $game->fresh())->assertSessionHasErrors('action');
+
+        $post(['action' => 'assign_team', 'team_id' => $game->teams[0]->id], $game->fresh())->assertRedirect($showUrl);
+        $game->refresh();
         $this->assertSame(GameSession::PHASE_AWAITING_PLAY, $game->phase);
         $this->assertSame($game->teams[0]->id, $game->controlling_team_id);
-        $this->assertNotNull($answerOne->fresh()->revealed_at);
 
         $post(['action' => 'play'], $game->fresh())->assertRedirect($showUrl);
         $game->refresh();
@@ -302,11 +306,6 @@ class HostAudienceHttpTest extends TestCase
         $this->assertSame('steal_failed', $game->last_award_reason);
         $this->assertSame(35, $game->teams[0]->score);
 
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->skip(1)->first()->name ?? $team->members->first()->name;
-        }
-        $post(['action' => 'save_buzzer_candidates', 'picks' => $picks], $game->fresh());
         $post(['action' => 'next_question'], $game->fresh())->assertRedirect($showUrl);
         $game->refresh();
         $this->assertSame(1, $game->current_question_index);
@@ -314,7 +313,11 @@ class HostAudienceHttpTest extends TestCase
         $this->assertNull($game->controlling_team_id);
 
         $nextAnswer = $game->questions()->get()[1]->answers()->orderBy('position')->firstOrFail();
-        $post(['action' => 'reveal', 'answer_id' => $nextAnswer->id, 'team_id' => $game->teams[1]->id], $game->fresh())->assertRedirect($showUrl);
+        $post(['action' => 'reveal', 'answer_id' => $nextAnswer->id], $game->fresh())->assertRedirect($showUrl);
+        $game->refresh();
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $game->phase);
+        $this->assertNull($game->controlling_team_id);
+        $post(['action' => 'assign_team', 'team_id' => $game->teams[1]->id], $game->fresh())->assertRedirect($showUrl);
         $game->refresh();
         $this->assertSame(GameSession::PHASE_AWAITING_PLAY, $game->phase);
         $this->assertSame($game->teams[1]->id, $game->controlling_team_id);
@@ -348,14 +351,10 @@ class HostAudienceHttpTest extends TestCase
         [$firstTeam, $secondTeam] = $this->createTwoTeams('Alpha', 'Beta');
         $service = app(GameSessionService::class);
         $game = $service->create($survey, $firstTeam, $secondTeam);
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $service->start($game, $game->version);
         $firstAnswer = $game->questions[0]->answers[0];
-        $game = $service->revealAnswer($game, $firstAnswer->id, $game->version, $game->teams[0]->id);
+        $game = $service->revealAnswer($game, $firstAnswer->id, $game->version);
+        $game = $service->assignTeam($game, $game->teams[0]->id, $game->version);
         $game = $service->choosePlayOrPass($game, false, $game->version);
 
         $response = $this->get(route('audience.games.show', $game));
@@ -427,11 +426,6 @@ class HostAudienceHttpTest extends TestCase
                 ->where('game.question', null)
                 ->where('game.answers', []));
 
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $service->start($game, $game->version);
 
         $this->get(route('audience.games.show', $game))
@@ -447,19 +441,27 @@ class HostAudienceHttpTest extends TestCase
         $this->actingAs($user)->from(route('host.games.show', $game))->post(route('host.games.action', $game), [
             'action' => 'reveal',
             'answer_id' => $answer->id,
-            'team_id' => $game->teams[0]->id,
             'version' => $game->version,
         ])->assertRedirect(route('host.games.show', $game));
 
         $this->get(route('audience.games.show', $game->fresh()))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('game.version', $game->fresh()->version)
+                ->where('game.phase', GameSession::PHASE_AWAITING_TEAM)
+                ->where('game.controlling_team_id', null)
                 ->where('game.answers.0.revealed', true)
                 ->where('game.answers.0.text', 'School Bag')
                 ->where('game.answers.0.points', 35)
                 ->missing('game.answers.1.text'));
 
         $freshGame = $game->fresh();
+        $this->actingAs($user)->from(route('host.games.show', $freshGame))->post(route('host.games.action', $freshGame), [
+            'action' => 'assign_team',
+            'team_id' => $freshGame->teams[0]->id,
+            'version' => $freshGame->version,
+        ])->assertRedirect(route('host.games.show', $freshGame));
+
+        $freshGame = $freshGame->fresh();
         $this->actingAs($user)->from(route('host.games.show', $freshGame))->post(route('host.games.action', $freshGame), [
             'action' => 'play',
             'version' => $freshGame->version,
@@ -473,6 +475,154 @@ class HostAudienceHttpTest extends TestCase
 
         $this->get(route('audience.games.show', $freshGame->fresh()))
             ->assertInertia(fn (Assert $page) => $page->where('game.strikes', 1));
+    }
+
+    public function test_host_can_undo_over_http_and_audience_payload_stays_private(): void
+    {
+        $user = User::factory()->create();
+        $survey = $this->createSampleSurvey();
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $service = app(GameSessionService::class);
+
+        $this->actingAs($user)->post('/host/games', [
+            'survey_id' => $survey->id,
+            'team_ids' => [$firstTeam->id, $secondTeam->id],
+        ])->assertRedirect();
+
+        $game = GameSession::query()->firstOrFail();
+        $showUrl = route('host.games.show', $game);
+        $actionUrl = route('host.games.action', $game);
+
+        $this->actingAs($user)->get($showUrl)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.can_undo', false)
+                ->where('game.undo_label', null)
+                ->missing('game.undo_state'));
+        $this->get(route('audience.games.show', $game))
+            ->assertInertia(fn (Assert $page) => $page
+                ->missing('game.can_undo')
+                ->missing('game.undo_label')
+                ->missing('game.undo_state'));
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'start',
+            'version' => $game->version,
+        ])->assertRedirect($showUrl);
+        $game->refresh();
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(2, $game->version);
+
+        $this->actingAs($user)->get($showUrl)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.can_undo', true)
+                ->where('game.undo_label', 'Start game'));
+        $this->get(route('audience.games.show', $game))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.status', GameSession::STATUS_IN_PROGRESS)
+                ->missing('game.can_undo')
+                ->missing('game.undo_label'));
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'undo',
+            'version' => $game->version,
+        ])->assertRedirect($showUrl);
+        $game->refresh();
+        $this->assertSame(GameSession::STATUS_PENDING, $game->status);
+        $this->assertSame(3, $game->version);
+        $this->assertNull($game->undo_state);
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'undo',
+            'version' => $game->version,
+        ])->assertSessionHasErrors('action');
+        $this->assertSame(3, $game->fresh()->version);
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'start',
+            'version' => $game->version,
+        ])->assertRedirect($showUrl);
+        $game->refresh();
+        $answerOne = $game->questions()->firstOrFail()->answers()->orderBy('position')->firstOrFail();
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'reveal',
+            'answer_id' => $answerOne->id,
+            'version' => $game->version,
+        ])->assertRedirect($showUrl);
+        $game->refresh();
+        $this->assertSame(35, $game->bank);
+        $this->assertSame(5, $game->version);
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'undo',
+            'version' => $game->version - 1,
+        ])->assertSessionHasErrors('action');
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $game->fresh()->phase);
+
+        $this->actingAs($user)->get($showUrl)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.can_undo', true)
+                ->where('game.undo_label', 'Reveal #1'));
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'undo',
+            'version' => $game->version,
+        ])->assertRedirect($showUrl);
+        $game->refresh();
+        $this->assertSame(GameSession::PHASE_AWAITING_REVEAL, $game->phase);
+        $this->assertSame(0, $game->bank);
+        $this->assertSame(6, $game->version);
+        $this->assertNull($answerOne->fresh()->revealed_at);
+
+        $this->get(route('audience.games.show', $game))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.phase', GameSession::PHASE_AWAITING_REVEAL)
+                ->where('game.answers.0.revealed', false)
+                ->missing('game.answers.0.text')
+                ->missing('game.answers.0.points')
+                ->missing('game.can_undo')
+                ->missing('game.undo_label'));
+
+        $game = $service->revealAnswer($game, $answerOne->id, $game->version);
+        $game = $service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $service->choosePlayOrPass($game, false, $game->version);
+        $answers = $game->questions[0]->answers;
+        foreach ($answers->slice(1, 4) as $answer) {
+            $game = $service->revealAnswer($game, $answer->id, $game->version);
+        }
+        $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
+        $this->assertSame(97, $game->bank);
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'reveal',
+            'answer_id' => $answers[5]->id,
+            'version' => $game->version,
+        ])->assertRedirect($showUrl);
+        $game->refresh();
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertNotNull($game->completed_at);
+
+        $this->actingAs($user)->from($showUrl)->post($actionUrl, [
+            'action' => 'undo',
+            'version' => $game->version,
+        ])->assertRedirect($showUrl);
+        $game->refresh();
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
+        $this->assertSame(97, $game->bank);
+        $this->assertNull($game->completed_at);
+        $this->assertNull($game->last_award_reason);
+        $this->assertNull($answers[5]->fresh()->revealed_at);
+
+        $this->get(route('audience.games.show', $game))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.status', GameSession::STATUS_IN_PROGRESS)
+                ->where('game.bank', 97)
+                ->where('game.answers.5.revealed', false)
+                ->missing('game.answers.5.text')
+                ->missing('game.answers.5.points')
+                ->missing('game.can_undo')
+                ->missing('game.undo_label'));
     }
 
     public function test_csrf_protection_rejects_host_mutations_without_a_token(): void

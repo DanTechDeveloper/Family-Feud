@@ -40,25 +40,25 @@ The seeder creates one operator account from `ADMIN_EMAIL` / `ADMIN_PASSWORD` (d
 | Questions admin | `/admin/questions` | Authenticated operator |
 | Surveys admin | `/admin/surveys` | Authenticated operator |
 
-No room codes, no player-join screens, no audience mutation endpoints. The audience page polls the Inertia `game` prop (~1.3s), stops when finished, and ignores stale versions.
+No room codes, no player-join screens, no audience mutation endpoints. The audience page polls the Inertia `game` prop (~1.3s), keeps polling after finish so a host undo can restore the projector, and ignores stale versions.
 
 ## Gameplay rules
 
 - A session snapshots the survey title, ordered questions, answers/points, and team names/members into `game_*` tables; later admin edits/deletes do not affect existing sessions.
 - Every template question requires exactly 6 answers totaling 100 points.
-- Before Start (Q1) and before Next Question (Q2+), the host saves 1v1 buzzer candidates (per team). Picks are DB-saved and server-gated; previous-question picks in the same session are excluded (cycle resets when everyone has been used).
-- At question start the host reveals the first matching answer (YES/NO confirm), picks which team got it, then chooses **PLAY** or **PASS**.
+- At question start the host reveals the first matching answer (YES/NO confirm). The revealed answer appears on the board before the host picks which team got it, then the controlling team chooses **PLAY** or **PASS**.
 - Revealed answers add points to the bank. Clearing all 6 answers awards the bank to the controlling team.
 - Third strike opens a steal chance for the other team. Successful steal reveals one chosen answer and awards bank + that answer’s points to the stealing team; failed steal awards the bank to the controlling team.
 - Host advances manually after question end; the game finishes after the final resolved question (ties supported).
 - Host actions send `version` to reject stale-tab actions.
+- Host can undo the last state-changing action (reveal, team assignment, play/pass, strike, steal outcome, next question, start). Undo restores the previous snapshot, clears it, and increments `version`. Existing YES/NO confirmations remain the primary guard; a mistaken reveal can still be visible briefly on the audience screen before undo.
 
 ## Audience projection
 
 The audience payload is read-only and intentionally limited:
 - no unrevealed answer text/points (only slot index + revealed flag)
 - no question prompt text (host is the question/prompt surface)
-- no host controls/actions
+- no host controls/actions or undo snapshot data (`can_undo`/`undo_label`)
 
 ## Development & checks
 

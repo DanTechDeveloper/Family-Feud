@@ -2,6 +2,7 @@ export type GameStatus = 'pending' | 'in_progress' | 'finished'
 
 export type GamePhase =
     | 'awaiting_reveal'
+    | 'awaiting_team'
     | 'awaiting_play'
     | 'open'
     | 'steal'
@@ -76,19 +77,9 @@ export interface HostQuestion extends AudienceQuestion {
     text: string
 }
 
-export interface HostBuzzerPick {
-    team_id: number
-    member_name: string
-}
-
-export interface HostBuzzer {
-    question_id: number | null
-    picks: HostBuzzerPick[]
-    used_by_team: Record<string, string[]>
-}
-
 export interface HostGame extends BaseGame {
     question: HostQuestion | null
     answers: HostAnswer[]
-    buzzer: HostBuzzer
+    can_undo: boolean
+    undo_label: string | null
 }

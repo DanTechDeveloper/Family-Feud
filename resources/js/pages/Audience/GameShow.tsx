@@ -3,32 +3,71 @@ import { useEffect, useRef, useState } from 'react'
 import { Brand } from '../../components/Brand'
 import { GameBoard } from '../../components/GameBoard'
 import { Scoreboard } from '../../components/Scoreboard'
-import {
-    awardSummary,
-    phaseLabel,
-    pickLatestGame,
-    winnerNames,
-} from '../../lib/game'
+import { awardSummary, pickLatestGame, teamName } from '../../lib/game'
 import type { AudienceGame } from '../../types'
 
 const POLL_INTERVAL_MS = 1300
+const TEAM_FLASH_DELAY_MS = 1000
 
 export default function AudienceGameShow({ game }: { game: AudienceGame }) {
     const [snapshot, setSnapshot] = useState(game)
     const latestVersion = useRef(game.version)
     const lastStrikeCount = useRef(game.strikes)
+    const lastPhase = useRef(game.phase)
+    const lastControllingTeamId = useRef(game.controlling_team_id)
+    const teamFlashTimer = useRef<number | null>(null)
     const [strikeFlash, setStrikeFlash] = useState(0)
+    const [phaseFlash, setPhaseFlash] = useState<{
+        eyebrow: string
+        title: string
+        sub: string
+    } | null>(null)
     const [connection, setConnection] = useState<'live' | 'reconnecting'>(
         'live',
     )
-    const finished = snapshot.status === 'finished'
 
     useEffect(() => {
         if (game.version < latestVersion.current) return
         if (game.strikes > lastStrikeCount.current) {
             setStrikeFlash((value) => value + 1)
         }
+        if (game.phase !== 'awaiting_play' && teamFlashTimer.current !== null) {
+            window.clearTimeout(teamFlashTimer.current)
+            teamFlashTimer.current = null
+        }
+        if (
+            game.phase === 'awaiting_play' &&
+            lastPhase.current !== 'awaiting_play'
+        ) {
+            if (teamFlashTimer.current !== null) {
+                window.clearTimeout(teamFlashTimer.current)
+            }
+            const title = teamName(game.teams, game.controlling_team_id)
+            const delay =
+                lastPhase.current === 'awaiting_team' ? 0 : TEAM_FLASH_DELAY_MS
+            teamFlashTimer.current = window.setTimeout(() => {
+                setPhaseFlash({
+                    eyebrow: 'Who got the answer',
+                    title,
+                    sub: 'Play or Pass?',
+                })
+                teamFlashTimer.current = null
+            }, delay)
+        }
+        if (lastPhase.current === 'awaiting_play' && game.phase === 'open') {
+            const passed =
+                game.controlling_team_id !== lastControllingTeamId.current
+            setPhaseFlash({
+                eyebrow: 'Decision',
+                title: passed ? 'Pass!' : 'Play!',
+                sub: passed
+                    ? `${teamName(game.teams, game.controlling_team_id)} plays`
+                    : `${teamName(game.teams, game.controlling_team_id)} will play`,
+            })
+        }
         lastStrikeCount.current = game.strikes
+        lastPhase.current = game.phase
+        lastControllingTeamId.current = game.controlling_team_id
         latestVersion.current = game.version
         setSnapshot((current) => pickLatestGame(current, game))
     }, [game])
@@ -39,7 +78,21 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
         return () => window.clearTimeout(timer)
     }, [strikeFlash])
 
-    const { stop } = usePoll(
+    useEffect(() => {
+        if (!phaseFlash) return
+        const timer = window.setTimeout(() => setPhaseFlash(null), 1800)
+        return () => window.clearTimeout(timer)
+    }, [phaseFlash])
+
+    useEffect(() => {
+        return () => {
+            if (teamFlashTimer.current !== null) {
+                window.clearTimeout(teamFlashTimer.current)
+            }
+        }
+    }, [])
+
+    usePoll(
         POLL_INTERVAL_MS,
         () => ({
             only: ['game'],
@@ -57,49 +110,14 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
         {
             mode: 'rest',
             background: 'throttle',
-            autoStart: game.status !== 'finished',
         },
     )
 
-    useEffect(() => {
-        if (finished) {
-            stop()
-        }
-    }, [finished, stop])
-
     const award = awardSummary(snapshot)
-    const winners = winnerNames(snapshot)
 
     return (
         <div className="flex min-h-dvh flex-col">
             <Head title={`${snapshot.title} · Audience`} />
-            <header className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-8">
-                <Brand compact />
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="chip chip-accent">{snapshot.title}</span>
-                    {snapshot.status === 'finished' ? (
-                        <span className="chip">Final</span>
-                    ) : (
-                        <span
-                            className={`chip ${
-                                connection === 'live'
-                                    ? 'chip-live'
-                                    : 'text-accent-soft'
-                            }`}
-                            role="status"
-                        >
-                            {connection === 'live' && (
-                                <span
-                                    className="pulse-dot"
-                                    aria-hidden="true"
-                                />
-                            )}
-                            {connection === 'live' ? 'Live' : 'Reconnecting…'}
-                        </span>
-                    )}
-                </div>
-            </header>
-
             <main className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 pb-8 sm:px-8">
                 {strikeFlash > 0 && (
                     <div
@@ -111,21 +129,23 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
                         </div>
                     </div>
                 )}
-                <Scoreboard game={snapshot} />
-
-                {snapshot.status === 'finished' && winners.length > 0 && (
-                    <section
-                        className="surface-card animate-pop border-accent/50 p-5 text-center"
-                        role="status"
+                {phaseFlash && (
+                    <div
+                        className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+                        aria-hidden="true"
                     >
-                        <p className="eyebrow">Final result</p>
-                        <p className="mt-2 font-display text-2xl uppercase text-accent sm:text-3xl">
-                            {winners.length > 1
-                                ? `Tie: ${winners.join(' & ')}`
-                                : `${winners[0]} wins`}
-                        </p>
-                    </section>
+                        <div className="phase-flash">
+                            <p className="phase-flash-eyebrow">
+                                {phaseFlash.eyebrow}
+                            </p>
+                            <p className="phase-flash-title">
+                                {phaseFlash.title}
+                            </p>
+                            <p className="phase-flash-sub">{phaseFlash.sub}</p>
+                        </div>
+                    </div>
                 )}
+                <Scoreboard game={snapshot} compact />
 
                 {snapshot.status === 'pending' ? (
                     <section className="surface-card flex flex-1 flex-col items-center justify-center p-8 text-center">
@@ -145,24 +165,6 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
                 ) : snapshot.question ? (
                     <GameBoard game={snapshot} variant="audience" />
                 ) : null}
-
-                <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-ink-faint">
-                    <span>
-                        Question {snapshot.question?.number ?? 0} of{' '}
-                        {snapshot.question_count}
-                    </span>
-                    <span className={snapshot.phase === 'steal' ? 'font-extrabold text-danger' : ''}>
-                        {snapshot.status === 'finished'
-                            ? 'Game complete'
-                            : phaseLabel(snapshot.phase)}
-                    </span>
-                </footer>
-
-                {award && snapshot.status !== 'finished' && (
-                    <p className="sr-only" role="status">
-                        {award}
-                    </p>
-                )}
             </main>
         </div>
     )

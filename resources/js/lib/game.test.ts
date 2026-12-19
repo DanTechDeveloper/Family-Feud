@@ -64,6 +64,7 @@ describe('game presentation helpers', () => {
 
     it('labels every phase', () => {
         expect(phaseLabel('awaiting_reveal')).toBe('Reveal answer')
+        expect(phaseLabel('awaiting_team')).toBe('Who got the answer?')
         expect(phaseLabel('awaiting_play')).toBe('Play or pass?')
         expect(phaseLabel('open')).toBe('Open play')
         expect(phaseLabel('steal')).toBe('Steal chance')
@@ -74,6 +75,7 @@ describe('game presentation helpers', () => {
     it('allows revealing during awaiting_reveal and open only', () => {
         expect(canRevealAnswers('awaiting_reveal')).toBe(true)
         expect(canRevealAnswers('open')).toBe(true)
+        expect(canRevealAnswers('awaiting_team')).toBe(false)
         expect(canRevealAnswers('awaiting_play')).toBe(false)
         expect(canRevealAnswers('steal')).toBe(false)
         expect(canRevealAnswers('question_over')).toBe(false)

@@ -98,31 +98,6 @@ class GameSessionService
         });
     }
 
-    /**
-     * @param  array<int, string>  $picksByTeamId
-     */
-    public function saveBuzzerPicks(GameSession $game, array $picksByTeamId, int $expectedVersion): GameSession
-    {
-        return DB::transaction(function () use ($game, $picksByTeamId, $expectedVersion): GameSession {
-            $game = $this->lockGame($game, $expectedVersion);
-
-            $question = $this->questionForBuzzerPicks($game);
-            $this->ensureBuzzerPicksAreValid($game, $question, $picksByTeamId);
-
-            foreach ($game->teams as $team) {
-                $question->buzzerPicks()->updateOrCreate(
-                    ['game_session_team_id' => $team->id],
-                    ['member_name' => $picksByTeamId[$team->id]],
-                );
-            }
-
-            $game->version++;
-            $game->save();
-
-            return $this->loadGame($game);
-        });
-    }
-
     public function start(GameSession $game, int $expectedVersion): GameSession
     {
         return DB::transaction(function () use ($game, $expectedVersion): GameSession {
@@ -145,7 +120,7 @@ class GameSessionService
                 }
             }
 
-            $this->ensureBuzzerPicksSaved($game, $firstQuestion);
+            $this->captureUndo($game, 'Start game');
 
             $game->fill([
                 'status' => GameSession::STATUS_IN_PROGRESS,
@@ -172,9 +147,16 @@ class GameSessionService
             $game = $this->lockGame($game, $expectedVersion);
             $this->ensurePlayingPhase($game, GameSession::PHASE_AWAITING_PLAY, 'The play/pass decision is not open right now.');
 
+            $nextControllingTeamId = null;
             if ($pass) {
                 $controllingTeam = $this->team($game, $game->controlling_team_id, 'There is no controlling team to pass from.');
-                $game->controlling_team_id = $this->otherTeam($game, $controllingTeam->id)->id;
+                $nextControllingTeamId = $this->otherTeam($game, $controllingTeam->id)->id;
+            }
+
+            $this->captureUndo($game, $pass ? 'Pass' : 'Play');
+
+            if ($nextControllingTeamId !== null) {
+                $game->controlling_team_id = $nextControllingTeamId;
             }
 
             $game->phase = GameSession::PHASE_OPEN;
@@ -183,9 +165,9 @@ class GameSessionService
         });
     }
 
-    public function revealAnswer(GameSession $game, int $answerId, int $expectedVersion, ?int $teamId = null): GameSession
+    public function revealAnswer(GameSession $game, int $answerId, int $expectedVersion): GameSession
     {
-        return DB::transaction(function () use ($game, $answerId, $expectedVersion, $teamId): GameSession {
+        return DB::transaction(function () use ($game, $answerId, $expectedVersion): GameSession {
             $game = $this->lockGame($game, $expectedVersion);
 
             if ($game->status !== GameSession::STATUS_IN_PROGRESS || ! in_array($game->phase, [GameSession::PHASE_AWAITING_REVEAL, GameSession::PHASE_OPEN], true)) {
@@ -195,13 +177,7 @@ class GameSessionService
             $question = $this->currentQuestion($game);
             $answer = $this->availableAnswer($question, $answerId);
 
-            if ($game->phase === GameSession::PHASE_AWAITING_REVEAL) {
-                if ($teamId === null) {
-                    throw new DomainException('Choose which team got the answer.');
-                }
-
-                $game->controlling_team_id = $this->team($game, $teamId, 'That team is not in this game.')->id;
-            }
+            $this->captureUndo($game, "Reveal #{$answer->position}");
 
             $answer->revealed_at = now();
             $answer->save();
@@ -211,7 +187,7 @@ class GameSessionService
                 $this->finishQuestion($game, $this->requiredTeamId($game->controlling_team_id), 'cleared');
             } else {
                 if ($game->phase === GameSession::PHASE_AWAITING_REVEAL) {
-                    $game->phase = GameSession::PHASE_AWAITING_PLAY;
+                    $game->phase = GameSession::PHASE_AWAITING_TEAM;
                 }
 
                 $game->version++;
@@ -219,6 +195,25 @@ class GameSessionService
             }
 
             return $this->loadGame($game);
+        });
+    }
+
+    public function assignTeam(GameSession $game, int $teamId, int $expectedVersion): GameSession
+    {
+        return DB::transaction(function () use ($game, $teamId, $expectedVersion): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+
+            if ($game->status !== GameSession::STATUS_IN_PROGRESS || $game->phase !== GameSession::PHASE_AWAITING_TEAM) {
+                throw new DomainException('No revealed answer is waiting for a team.');
+            }
+
+            $team = $this->team($game, $teamId, 'That team is not in this game.');
+            $this->captureUndo($game, 'Team assignment');
+
+            $game->controlling_team_id = $team->id;
+            $game->phase = GameSession::PHASE_AWAITING_PLAY;
+
+            return $this->commit($game);
         });
     }
 
@@ -231,6 +226,8 @@ class GameSessionService
             if ($game->strikes >= GameSession::MAX_STRIKES) {
                 throw new DomainException('This question has already reached three strikes.');
             }
+
+            $this->captureUndo($game, 'Add strike');
 
             $game->strikes++;
 
@@ -252,7 +249,9 @@ class GameSessionService
             $stealTeamId = $this->requiredTeamId($game->steal_team_id);
 
             if ($outcome === 'fail') {
-                $this->finishQuestion($game, $this->requiredTeamId($game->controlling_team_id), 'steal_failed');
+                $awardTeamId = $this->requiredTeamId($game->controlling_team_id);
+                $this->captureUndo($game, 'Steal failed');
+                $this->finishQuestion($game, $awardTeamId, 'steal_failed');
 
                 return $this->loadGame($game);
             }
@@ -267,6 +266,8 @@ class GameSessionService
 
             $question = $this->currentQuestion($game);
             $answer = $this->availableAnswer($question, $answerId);
+            $this->captureUndo($game, 'Steal success');
+
             $answer->revealed_at = now();
             $answer->save();
             $game->bank += $answer->points;
@@ -291,7 +292,7 @@ class GameSessionService
                 throw new DomainException('That was the final question.');
             }
 
-            $this->ensureBuzzerPicksSaved($game, $nextQuestion);
+            $this->captureUndo($game, 'Next question');
 
             $game->fill([
                 'current_question_index' => $nextIndex,
@@ -309,6 +310,36 @@ class GameSessionService
         });
     }
 
+    public function undo(GameSession $game, int $expectedVersion): GameSession
+    {
+        return DB::transaction(function () use ($game, $expectedVersion): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+            $state = $game->undo_state;
+
+            if (! is_array($state)) {
+                throw new DomainException('There is nothing to undo.');
+            }
+
+            $game->fill($state['game']);
+
+            foreach ($game->teams as $team) {
+                $team->score = (int) $state['team_scores'][$team->id];
+                $team->save();
+            }
+
+            foreach ($game->questions as $question) {
+                foreach ($question->answers as $answer) {
+                    $answer->revealed_at = $state['answer_revealed_at'][$answer->id];
+                    $answer->save();
+                }
+            }
+
+            $game->undo_state = null;
+
+            return $this->commit($game);
+        });
+    }
+
     private function lockGame(GameSession $game, int $expectedVersion): GameSession
     {
         $locked = GameSession::query()->whereKey($game->id)->lockForUpdate()->firstOrFail();
@@ -317,14 +348,14 @@ class GameSessionService
             throw new DomainException('This game changed in another tab. Refresh and try again.');
         }
 
-        $locked->load(['teams.members', 'questions.answers', 'questions.buzzerPicks']);
+        $locked->load(['teams.members', 'questions.answers']);
 
         return $locked;
     }
 
     private function loadGame(GameSession $game): GameSession
     {
-        return $game->fresh(['teams.members', 'questions.answers', 'questions.buzzerPicks']);
+        return $game->fresh(['teams.members', 'questions.answers']);
     }
 
     private function commit(GameSession $game): GameSession
@@ -333,6 +364,36 @@ class GameSessionService
         $game->save();
 
         return $this->loadGame($game);
+    }
+
+    private function captureUndo(GameSession $game, string $label): void
+    {
+        $game->undo_state = [
+            'undo_label' => $label,
+            'game' => [
+                'status' => $game->status,
+                'current_question_index' => $game->current_question_index,
+                'phase' => $game->phase,
+                'controlling_team_id' => $game->controlling_team_id,
+                'steal_team_id' => $game->steal_team_id,
+                'bank' => $game->bank,
+                'strikes' => $game->strikes,
+                'last_award_team_id' => $game->last_award_team_id,
+                'last_award_amount' => $game->last_award_amount,
+                'last_award_reason' => $game->last_award_reason,
+                'started_at' => $game->started_at?->toIso8601String(),
+                'completed_at' => $game->completed_at?->toIso8601String(),
+            ],
+            'team_scores' => $game->teams
+                ->mapWithKeys(fn (GameSessionTeam $team): array => [$team->id => $team->score])
+                ->all(),
+            'answer_revealed_at' => $game->questions
+                ->flatMap(fn (GameQuestion $question) => $question->answers)
+                ->mapWithKeys(fn (GameAnswer $answer): array => [
+                    $answer->id => $answer->revealed_at?->toIso8601String(),
+                ])
+                ->all(),
+        ];
     }
 
     private function ensurePlayingPhase(GameSession $game, string $phase, string $message): void
@@ -402,84 +463,6 @@ class GameSessionService
         }
 
         return $other;
-    }
-
-    private function questionForBuzzerPicks(GameSession $game): GameQuestion
-    {
-        if ($game->status === GameSession::STATUS_PENDING) {
-            $question = $game->questions->first();
-        } elseif ($game->status === GameSession::STATUS_IN_PROGRESS && $game->phase === GameSession::PHASE_QUESTION_OVER) {
-            $nextIndex = ($game->current_question_index ?? 0) + 1;
-            $question = $game->questions->firstWhere('position', $nextIndex + 1);
-        } elseif ($game->status === GameSession::STATUS_IN_PROGRESS && $game->phase === GameSession::PHASE_AWAITING_REVEAL) {
-            $question = $this->currentQuestion($game);
-        } else {
-            $question = null;
-        }
-
-        if (! $question) {
-            throw new DomainException('There is no question to save buzzer candidates for.');
-        }
-
-        return $question;
-    }
-
-    /**
-     * @param  array<int, string>  $picksByTeamId
-     */
-    private function ensureBuzzerPicksAreValid(GameSession $game, GameQuestion $question, array $picksByTeamId): void
-    {
-        $teamIds = $game->teams->pluck('id')->all();
-        foreach ($teamIds as $teamId) {
-            if (! array_key_exists($teamId, $picksByTeamId) || ! is_string($picksByTeamId[$teamId]) || trim($picksByTeamId[$teamId]) === '') {
-                throw new DomainException('Select a buzzer candidate for each team.');
-            }
-        }
-
-        $selected = [];
-        foreach ($game->teams as $team) {
-            $name = trim($picksByTeamId[$team->id]);
-            $member = $team->members->first(fn ($member): bool => $member->name === $name);
-            if (! $member) {
-                throw new DomainException("Selected candidate is not a member of {$team->name}.");
-            }
-
-            $used = $game->questions
-                ->filter(fn (GameQuestion $q): bool => $q->id !== $question->id)
-                ->flatMap(fn (GameQuestion $q) => $q->buzzerPicks)
-                ->first(fn ($pick): bool => $pick->game_session_team_id === $team->id && $pick->member_name === $name);
-
-            if ($used) {
-                $cycleReset = $game->questions
-                    ->filter(fn (GameQuestion $q): bool => $q->id !== $question->id)
-                    ->flatMap(fn (GameQuestion $q) => $q->buzzerPicks)
-                    ->where('game_session_team_id', $team->id)
-                    ->pluck('member_name')
-                    ->unique()
-                    ->count() >= $team->members->count();
-
-                if (! $cycleReset) {
-                    throw new DomainException("{$name} already played 1v1 for {$team->name}. Pick another member.");
-                }
-            }
-
-            $selected[] = $team->id.':'.$name;
-        }
-
-        if (count($selected) !== count(array_unique($selected))) {
-            throw new DomainException('Choose one buzzer candidate per team.');
-        }
-    }
-
-    private function ensureBuzzerPicksSaved(GameSession $game, GameQuestion $question): void
-    {
-        $question->loadMissing('buzzerPicks');
-        $teamIds = $game->teams->pluck('id')->sort()->values()->all();
-        $pickedTeamIds = $question->buzzerPicks->pluck('game_session_team_id')->sort()->values()->all();
-
-        if ($teamIds !== $pickedTeamIds) {
-            throw new DomainException('Save buzzer candidates before continuing.');
-        }
     }
 
     private function finishQuestion(GameSession $game, int $awardTeamId, string $reason): void

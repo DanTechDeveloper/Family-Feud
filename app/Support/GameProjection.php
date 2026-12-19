@@ -12,7 +12,7 @@ class GameProjection
      */
     public function host(GameSession $game): array
     {
-        $game->loadMissing(['teams.members', 'questions.answers', 'questions.buzzerPicks']);
+        $game->loadMissing(['teams.members', 'questions.answers']);
         $question = $game->currentQuestion();
         $base = $this->base($game);
 
@@ -34,34 +34,8 @@ class GameProjection
             ];
         })->all() : [];
 
-        $targetQuestion = $question;
-        if (! $targetQuestion && $game->status === GameSession::STATUS_PENDING) {
-            $targetQuestion = $game->questions->first();
-        } elseif ($game->status === GameSession::STATUS_IN_PROGRESS && $game->phase === GameSession::PHASE_QUESTION_OVER) {
-            $nextIndex = ($game->current_question_index ?? 0) + 1;
-            $targetQuestion = $game->questions->firstWhere('position', $nextIndex + 1);
-        }
-
-        $base['buzzer'] = [
-            'question_id' => $targetQuestion?->id,
-            'picks' => $targetQuestion ? $targetQuestion->buzzerPicks
-                ->map(fn ($pick): array => [
-                    'team_id' => $pick->game_session_team_id,
-                    'member_name' => $pick->member_name,
-                ])->values()->all() : [],
-            'used_by_team' => $game->teams->mapWithKeys(function ($team) use ($game, $targetQuestion): array {
-                $used = $game->questions
-                    ->filter(fn ($q) => $targetQuestion === null || $q->id !== $targetQuestion->id)
-                    ->flatMap(fn ($q) => $q->buzzerPicks)
-                    ->where('game_session_team_id', $team->id)
-                    ->pluck('member_name')
-                    ->unique()
-                    ->values()
-                    ->all();
-
-                return [$team->id => $used];
-            })->all(),
-        ];
+        $base['can_undo'] = $game->undo_state !== null;
+        $base['undo_label'] = $game->undo_state['undo_label'] ?? null;
 
         return $base;
     }

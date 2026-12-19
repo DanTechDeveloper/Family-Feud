@@ -204,11 +204,6 @@ class GameSessionTest extends TestCase
             'Finish the current question',
         );
 
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->start($game, $game->version);
 
         $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
@@ -218,7 +213,7 @@ class GameSessionTest extends TestCase
         $this->assertNull($game->steal_team_id);
         $this->assertNotNull($game->started_at);
         $this->assertNull($game->completed_at);
-        $this->assertSame(3, $game->version);
+        $this->assertSame(2, $game->version);
 
         $this->assertDomainError(
             fn () => $this->service->start($game, $game->version),
@@ -233,12 +228,45 @@ class GameSessionTest extends TestCase
             'during open play',
         );
 
-        $game = $this->service->revealAnswer($game, $firstAnswer->id, $game->version, $firstGameTeam->id);
+        $game = $this->service->revealAnswer($game, $firstAnswer->id, $game->version);
+
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $game->phase);
+        $this->assertNull($game->controlling_team_id);
+        $this->assertSame(35, $game->bank);
+        $this->assertSame(3, $game->version);
+        $this->assertTrue($game->questions[0]->answers->firstWhere('id', $firstAnswer->id)->isRevealed());
+
+        $this->assertDomainError(
+            fn () => $this->service->choosePlayOrPass($game, false, $game->version),
+            'play/pass decision is not open',
+        );
+        $this->assertDomainError(
+            fn () => $this->service->addStrike($game, $game->version),
+            'during open play',
+        );
+        $this->assertDomainError(
+            fn () => $this->service->revealAnswer($game, $game->questions[0]->answers[1]->id, $game->version),
+            'while answering',
+        );
+        $this->assertDomainError(
+            fn () => $this->service->nextQuestion($game, $game->version),
+            'Finish the current question',
+        );
+        $this->assertDomainError(
+            fn () => $this->service->assignTeam($game, 999999, $game->version),
+            'not in this game',
+        );
+
+        $game = $this->service->assignTeam($game, $firstGameTeam->id, $game->version);
 
         $this->assertSame(GameSession::PHASE_AWAITING_PLAY, $game->phase);
         $this->assertSame($firstGameTeam->id, $game->controlling_team_id);
-        $this->assertSame(35, $game->bank);
-        $this->assertTrue($game->questions[0]->answers->firstWhere('id', $firstAnswer->id)->isRevealed());
+        $this->assertSame(4, $game->version);
+
+        $this->assertDomainError(
+            fn () => $this->service->assignTeam($game, $firstGameTeam->id, $game->version),
+            'No revealed answer is waiting for a team',
+        );
 
         $game = $this->service->choosePlayOrPass($game, false, $game->version);
 
@@ -253,13 +281,9 @@ class GameSessionTest extends TestCase
 
         [$passFirstTeam, $passSecondTeam] = $this->createTwoTeams('Pass Team A', 'Pass Team B');
         $passGame = $this->service->create($survey, $passFirstTeam, $passSecondTeam);
-        $picks = [];
-        foreach ($passGame->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $passGame = $this->service->saveBuzzerPicks($passGame, $picks, $passGame->version);
         $passGame = $this->service->start($passGame, $passGame->version);
-        $passGame = $this->service->revealAnswer($passGame, $passGame->questions[0]->answers[0]->id, $passGame->version, $passGame->teams[0]->id);
+        $passGame = $this->service->revealAnswer($passGame, $passGame->questions[0]->answers[0]->id, $passGame->version);
+        $passGame = $this->service->assignTeam($passGame, $passGame->teams[0]->id, $passGame->version);
         $passGame = $this->service->choosePlayOrPass($passGame, true, $passGame->version);
 
         $this->assertSame(GameSession::PHASE_OPEN, $passGame->phase);
@@ -273,19 +297,16 @@ class GameSessionTest extends TestCase
         $survey = $survey->fresh(['questions.answers']);
         [$firstTeam, $secondTeam] = $this->createTwoTeams();
         $game = $this->service->create($survey, $firstTeam, $secondTeam);
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->start($game, $game->version);
         $question = $game->questions[0];
         $otherQuestion = $game->questions[1];
         $firstAnswer = $question->answers[0];
 
-        $game = $this->service->revealAnswer($game, $firstAnswer->id, $game->version, $game->teams[0]->id);
+        $game = $this->service->revealAnswer($game, $firstAnswer->id, $game->version);
 
         $this->assertSame(35, $game->bank);
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $game->phase);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
         $this->assertSame(GameSession::PHASE_AWAITING_PLAY, $game->phase);
         $game = $this->service->choosePlayOrPass($game, false, $game->version);
         $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
@@ -306,7 +327,10 @@ class GameSessionTest extends TestCase
             'does not belong to the current question',
         );
 
-        foreach ($game->questions[0]->answers->slice(1) as $answer) {
+        $game = $this->service->revealAnswer($game, $game->questions[0]->answers[1]->id, $game->version);
+        $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
+
+        foreach ($game->questions[0]->answers->slice(2) as $answer) {
             $game = $this->service->revealAnswer($game, $answer->id, $game->version);
         }
 
@@ -321,11 +345,6 @@ class GameSessionTest extends TestCase
         $this->assertSame($game->teams[0]->id, $game->controlling_team_id);
         $this->assertCount(6, $game->questions[0]->answers->filter->isRevealed());
 
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->skip(1)->first()->name ?? $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->nextQuestion($game, $game->version);
 
         $this->assertSame(1, $game->current_question_index);
@@ -347,13 +366,9 @@ class GameSessionTest extends TestCase
         $survey = $this->createSampleSurvey();
         [$firstTeam, $secondTeam] = $this->createTwoTeams();
         $game = $this->service->create($survey, $firstTeam, $secondTeam);
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->start($game, $game->version);
-        $game = $this->service->revealAnswer($game, $game->questions[0]->answers[0]->id, $game->version, $game->teams[0]->id);
+        $game = $this->service->revealAnswer($game, $game->questions[0]->answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
         $game = $this->service->choosePlayOrPass($game, false, $game->version);
 
         foreach ($game->questions[0]->answers->slice(1) as $answer) {
@@ -395,14 +410,10 @@ class GameSessionTest extends TestCase
         $survey = $this->createSampleSurvey();
         [$firstTeam, $secondTeam] = $this->createTwoTeams();
         $game = $this->service->create($survey, $firstTeam, $secondTeam);
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->start($game, $game->version);
         $answers = $game->questions[0]->answers;
-        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version, $game->teams[0]->id);
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
         $game = $this->service->choosePlayOrPass($game, false, $game->version);
         $game = $this->service->addStrike($game, $game->version);
         $game = $this->service->addStrike($game, $game->version);
@@ -461,14 +472,10 @@ class GameSessionTest extends TestCase
         $survey = $survey->fresh(['questions.answers']);
         [$firstTeam, $secondTeam] = $this->createTwoTeams();
         $game = $this->service->create($survey, $firstTeam, $secondTeam);
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->start($game, $game->version);
         $answers = $game->questions[0]->answers;
-        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version, $game->teams[0]->id);
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
         $game = $this->service->choosePlayOrPass($game, false, $game->version);
         $game = $this->service->addStrike($game, $game->version);
         $game = $this->service->addStrike($game, $game->version);
@@ -494,25 +501,26 @@ class GameSessionTest extends TestCase
         $survey = $survey->fresh(['questions.answers']);
         [$firstTeam, $secondTeam] = $this->createTwoTeams();
         $game = $this->service->create($survey, $firstTeam, $secondTeam);
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->start($game, $game->version);
         $staleVersion = $game->version - 1;
 
         $this->assertDomainError(
-            fn () => $this->service->revealAnswer($game, $game->questions[0]->answers[0]->id, $staleVersion, $game->teams[0]->id),
+            fn () => $this->service->revealAnswer($game, $game->questions[0]->answers[0]->id, $staleVersion),
             'changed in another tab',
         );
 
         $game->refresh();
         $this->assertSame(GameSession::PHASE_AWAITING_REVEAL, $game->phase);
-        $this->assertSame(3, $game->version);
+        $this->assertSame(2, $game->version);
 
         $game->load(['teams', 'questions.answers']);
-        $game = $this->service->revealAnswer($game, $game->questions[0]->answers[0]->id, $game->version, $game->teams[0]->id);
+        $game = $this->service->revealAnswer($game, $game->questions[0]->answers[0]->id, $game->version);
+        $staleAssignVersion = $game->version - 1;
+        $this->assertDomainError(
+            fn () => $this->service->assignTeam($game, $game->teams[0]->id, $staleAssignVersion),
+            'changed in another tab',
+        );
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
         $game = $this->service->choosePlayOrPass($game, false, $game->version);
         $game = $this->service->addStrike($game, $game->version);
         $game = $this->service->addStrike($game, $game->version);
@@ -546,14 +554,17 @@ class GameSessionTest extends TestCase
         $this->assertNull($pendingAudience['question']);
         $this->assertSame([], $pendingAudience['answers']);
 
-        $picks = [];
-        foreach ($game->teams as $team) {
-            $picks[$team->id] = $team->members->first()->name;
-        }
-        $game = $this->service->saveBuzzerPicks($game, $picks, $game->version);
         $game = $this->service->start($game, $game->version);
         $firstAnswer = $game->questions[0]->answers[0];
-        $game = $this->service->revealAnswer($game, $firstAnswer->id, $game->version, $game->teams[0]->id);
+        $game = $this->service->revealAnswer($game, $firstAnswer->id, $game->version);
+        $awaitingTeamAudience = $this->projection->audience($game);
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $awaitingTeamAudience['phase']);
+        $this->assertNull($awaitingTeamAudience['controlling_team_id']);
+        $this->assertSame('Revealed Answer', $awaitingTeamAudience['answers'][0]['text']);
+        $this->assertSame(35, $awaitingTeamAudience['answers'][0]['points']);
+        $this->assertFalse($awaitingTeamAudience['answers'][1]['revealed']);
+        $this->assertArrayNotHasKey('text', $awaitingTeamAudience['answers'][1]);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
         $game = $this->service->choosePlayOrPass($game, false, $game->version);
 
         $host = $this->projection->host($game);
@@ -566,6 +577,7 @@ class GameSessionTest extends TestCase
             $host['teams'][0]['members'],
         );
         $this->assertSame($host['teams'][0]['members'], $audience['teams'][0]['members']);
+        $this->assertArrayNotHasKey('buzzer', $host);
         $this->assertArrayHasKey('id', $host['question']);
         $this->assertCount(6, $host['answers']);
         $this->assertSame('Secret Hidden Answer', $host['answers'][1]['text']);
@@ -593,6 +605,273 @@ class GameSessionTest extends TestCase
         foreach (['Secret Hidden Answer', 'Third Secret', 'Fourth Secret', 'Fifth Secret', 'Sixth Secret', 'What is in the mystery box?', 'available', 'actionsUrl'] as $forbidden) {
             $this->assertStringNotContainsString($forbidden, $audienceJson);
         }
+    }
+
+    public function test_undo_reverts_start_reveal_team_assignment_play_and_pass(): void
+    {
+        $survey = $this->createSampleSurvey();
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $answer = $game->questions[0]->answers[0];
+
+        $hostBefore = $this->projection->host($game);
+        $this->assertFalse($hostBefore['can_undo']);
+        $this->assertNull($hostBefore['undo_label']);
+
+        $startedVersion = $game->version + 1;
+        $game = $this->service->start($game, $game->version);
+        $this->assertSame($startedVersion, $game->version);
+        $this->assertSame('Start game', $this->projection->host($game)['undo_label']);
+
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame($startedVersion + 1, $game->version);
+        $this->assertSame(GameSession::STATUS_PENDING, $game->status);
+        $this->assertNull($game->current_question_index);
+        $this->assertNull($game->phase);
+        $this->assertNull($game->started_at);
+        $this->assertNull($game->completed_at);
+        $this->assertSame(0, $game->bank);
+        $this->assertSame(0, $game->strikes);
+        $this->assertNull($game->undo_state);
+        $this->assertFalse($this->projection->host($game)['can_undo']);
+
+        $game = $this->service->start($game, $game->version);
+        $game = $this->service->revealAnswer($game, $answer->id, $game->version);
+        $this->assertSame('Reveal #1', $this->projection->host($game)['undo_label']);
+        $revealedVersion = $game->version;
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame($revealedVersion + 1, $game->version);
+        $this->assertSame(GameSession::PHASE_AWAITING_REVEAL, $game->phase);
+        $this->assertSame(0, $game->bank);
+        $this->assertFalse($game->questions[0]->answers->firstWhere('id', $answer->id)->isRevealed());
+        $this->assertNull($this->projection->host($game)['undo_label']);
+
+        $game = $this->service->revealAnswer($game, $answer->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $this->assertSame('Team assignment', $this->projection->host($game)['undo_label']);
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $game->phase);
+        $this->assertNull($game->controlling_team_id);
+        $this->assertSame(35, $game->bank);
+        $this->assertTrue($game->questions[0]->answers->firstWhere('id', $answer->id)->isRevealed());
+
+        $game = $this->service->assignTeam($game, $game->teams[1]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+        $this->assertSame('Play', $this->projection->host($game)['undo_label']);
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::PHASE_AWAITING_PLAY, $game->phase);
+        $this->assertSame($game->teams[1]->id, $game->controlling_team_id);
+
+        $game = $this->service->choosePlayOrPass($game, true, $game->version);
+        $this->assertSame('Pass', $this->projection->host($game)['undo_label']);
+        $this->assertSame($game->teams[0]->id, $game->controlling_team_id);
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::PHASE_AWAITING_PLAY, $game->phase);
+        $this->assertSame($game->teams[1]->id, $game->controlling_team_id);
+    }
+
+    public function test_undo_reverts_strikes_and_failed_or_successful_steals(): void
+    {
+        $survey = $this->createSampleSurvey();
+        $this->addQuestion($survey, 'Name another school item.');
+        $survey = $survey->fresh(['questions.answers']);
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $answers = $game->questions[0]->answers;
+        $game = $this->service->start($game, $game->version);
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+
+        $game = $this->service->addStrike($game, $game->version);
+        $this->assertSame('Add strike', $this->projection->host($game)['undo_label']);
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(0, $game->strikes);
+        $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
+
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $this->assertSame(GameSession::PHASE_STEAL, $game->phase);
+        $this->assertSame($game->teams[1]->id, $game->steal_team_id);
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(2, $game->strikes);
+        $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
+        $this->assertNull($game->steal_team_id);
+
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->resolveSteal($game, 'fail', null, $game->version);
+        $this->assertSame('steal_failed', $game->last_award_reason);
+        $this->assertSame(35, $game->teams[0]->score);
+        $this->assertSame('Steal failed', $this->projection->host($game)['undo_label']);
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::PHASE_STEAL, $game->phase);
+        $this->assertSame($game->teams[1]->id, $game->steal_team_id);
+        $this->assertSame(3, $game->strikes);
+        $this->assertSame(35, $game->bank);
+        $this->assertSame(0, $game->teams[0]->score);
+        $this->assertSame(0, $game->teams[1]->score);
+        $this->assertNull($game->last_award_team_id);
+        $this->assertSame(0, $game->last_award_amount);
+        $this->assertNull($game->last_award_reason);
+
+        $game = $this->service->resolveSteal($game, 'success', $answers[1]->id, $game->version);
+        $this->assertSame(60, $game->teams[1]->score);
+        $this->assertSame('Steal success', $this->projection->host($game)['undo_label']);
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::PHASE_STEAL, $game->phase);
+        $this->assertSame($game->teams[1]->id, $game->steal_team_id);
+        $this->assertSame(35, $game->bank);
+        $this->assertSame(0, $game->teams[1]->score);
+        $this->assertNull($game->last_award_reason);
+        $this->assertFalse($game->questions[0]->answers->firstWhere('id', $answers[1]->id)->isRevealed());
+    }
+
+    public function test_undo_reverts_next_question_and_final_question_finish(): void
+    {
+        $survey = $this->createSampleSurvey();
+        $this->addQuestion($survey, 'Name another school item.');
+        $survey = $survey->fresh(['questions.answers']);
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $game = $this->service->start($game, $game->version);
+        $answers = $game->questions[0]->answers;
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+
+        foreach ($answers->slice(1) as $answer) {
+            $game = $this->service->revealAnswer($game, $answer->id, $game->version);
+        }
+
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertSame(100, $game->teams[0]->score);
+        $versionBeforeNext = $game->version;
+        $game = $this->service->nextQuestion($game, $game->version);
+        $this->assertSame($versionBeforeNext + 1, $game->version);
+        $this->assertSame(1, $game->current_question_index);
+        $this->assertSame('Next question', $this->projection->host($game)['undo_label']);
+
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(0, $game->current_question_index);
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertSame($game->teams[0]->id, $game->controlling_team_id);
+        $this->assertSame(100, $game->teams[0]->score);
+        $this->assertSame('cleared', $game->last_award_reason);
+        $this->assertSame(100, $game->last_award_amount);
+        $this->assertSame(6, $game->questions[0]->answers->filter->isRevealed()->count());
+
+        $game = $this->service->nextQuestion($game, $game->version);
+        $nextAnswers = $game->questions[1]->answers;
+        $game = $this->service->revealAnswer($game, $nextAnswers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[1]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+
+        foreach ($nextAnswers->slice(1, 4) as $answer) {
+            $game = $this->service->revealAnswer($game, $answer->id, $game->version);
+        }
+
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
+        $this->assertSame(97, $game->bank);
+        $this->assertFalse($nextAnswers[5]->fresh()->isRevealed());
+
+        $game = $this->service->revealAnswer($game, $nextAnswers[5]->id, $game->version);
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertNotNull($game->completed_at);
+        $this->assertSame(100, $game->teams[1]->score);
+        $this->assertSame('Reveal #6', $this->projection->host($game)['undo_label']);
+
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(GameSession::PHASE_OPEN, $game->phase);
+        $this->assertNull($game->completed_at);
+        $this->assertSame(97, $game->bank);
+        $this->assertSame(0, $game->teams[1]->score);
+        $this->assertNull($game->last_award_reason);
+        $this->assertSame($game->teams[1]->id, $game->controlling_team_id);
+        $this->assertFalse($game->questions[1]->answers->firstWhere('id', $nextAnswers[5]->id)->isRevealed());
+    }
+
+    public function test_undo_is_single_step_version_checked_and_failed_actions_keep_the_snapshot(): void
+    {
+        $survey = $this->createSampleSurvey();
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $game = $this->service->start($game, $game->version);
+        $answer = $game->questions[0]->answers[0];
+        $game = $this->service->revealAnswer($game, $answer->id, $game->version);
+
+        $this->assertSame('Reveal #1', $this->projection->host($game)['undo_label']);
+        $this->assertDomainError(
+            fn () => $this->service->assignTeam($game, 999999, $game->version),
+            'not in this game',
+        );
+        $this->assertSame('Reveal #1', $this->projection->host($game->fresh())['undo_label']);
+
+        $this->assertDomainError(
+            fn () => $this->service->undo($game, $game->version - 1),
+            'changed in another tab',
+        );
+        $game->refresh();
+        $this->assertSame(GameSession::PHASE_AWAITING_TEAM, $game->phase);
+        $this->assertTrue($game->questions[0]->answers->firstWhere('id', $answer->id)->isRevealed());
+        $this->assertSame('Reveal #1', $this->projection->host($game)['undo_label']);
+
+        $versionBeforeUndo = $game->version;
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame($versionBeforeUndo + 1, $game->version);
+        $this->assertNull($game->undo_state);
+        $this->assertSame(GameSession::PHASE_AWAITING_REVEAL, $game->phase);
+        $this->assertFalse($game->questions[0]->answers->firstWhere('id', $answer->id)->isRevealed());
+        $this->assertFalse($this->projection->host($game)['can_undo']);
+        $this->assertDomainError(
+            fn () => $this->service->undo($game, $game->version),
+            'nothing to undo',
+        );
+    }
+
+    public function test_host_projection_exposes_undo_metadata_only_to_host(): void
+    {
+        $survey = $this->createSampleSurvey();
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+
+        $hostBefore = $this->projection->host($game);
+        $audienceBefore = $this->projection->audience($game);
+        $this->assertFalse($hostBefore['can_undo']);
+        $this->assertNull($hostBefore['undo_label']);
+        $this->assertArrayNotHasKey('undo_state', $hostBefore);
+
+        foreach (['can_undo', 'undo_label', 'undo_state'] as $key) {
+            $this->assertArrayNotHasKey($key, $audienceBefore);
+        }
+
+        $game = $this->service->start($game, $game->version);
+        $hostAfterStart = $this->projection->host($game);
+        $audienceAfterStart = $this->projection->audience($game);
+        $this->assertTrue($hostAfterStart['can_undo']);
+        $this->assertSame('Start game', $hostAfterStart['undo_label']);
+
+        foreach (['can_undo', 'undo_label', 'undo_state'] as $key) {
+            $this->assertArrayNotHasKey($key, $audienceAfterStart);
+        }
+
+        $audienceJson = json_encode($audienceAfterStart, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('Start game', $audienceJson);
+        $this->assertStringNotContainsString('undo_label', $audienceJson);
+
+        $answer = $game->questions[0]->answers[0];
+        $game = $this->service->revealAnswer($game, $answer->id, $game->version);
+        $game = $this->service->undo($game, $game->version);
+
+        $hostAfterUndo = $this->projection->host($game);
+        $audienceAfterUndo = $this->projection->audience($game);
+        $this->assertFalse($hostAfterUndo['can_undo']);
+        $this->assertNull($hostAfterUndo['undo_label']);
+        $this->assertFalse($audienceAfterUndo['answers'][0]['revealed']);
+        $this->assertArrayNotHasKey('text', $audienceAfterUndo['answers'][0]);
+        $this->assertArrayNotHasKey('points', $audienceAfterUndo['answers'][0]);
     }
 
     public function test_sample_seeder_is_idempotent_and_matches_the_required_spec(): void

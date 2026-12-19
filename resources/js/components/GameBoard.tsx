@@ -13,10 +13,24 @@ type GameBoardProps = {
     variant: 'audience' | 'host'
     onReveal?: (answer: HostAnswer) => void
     pendingReveal?: HostAnswer | null
-    pendingTeamPick?: boolean
     onConfirmReveal?: () => void
-    onPickTeam?: (teamId: number) => void
     onCancelReveal?: () => void
+    onAssignTeam?: (teamId: number) => void
+    onPlay?: () => void
+    onPass?: () => void
+    pendingStrike?: boolean
+    onStrike?: () => void
+    onConfirmStrike?: () => void
+    onCancelStrike?: () => void
+    onStealAnswer?: (answer: HostAnswer) => void
+    pendingStealFailed?: boolean
+    onStealFailed?: () => void
+    onConfirmStealFailed?: () => void
+    onCancelStealFailed?: () => void
+    onNextQuestion?: () => void
+    canUndo?: boolean
+    undoLabel?: string | null
+    onUndo?: () => void
     busy?: boolean
 }
 
@@ -25,10 +39,24 @@ export function GameBoard({
     variant,
     onReveal,
     pendingReveal = null,
-    pendingTeamPick = false,
     onConfirmReveal,
-    onPickTeam,
     onCancelReveal,
+    onAssignTeam,
+    onPlay,
+    onPass,
+    pendingStrike = false,
+    onStrike,
+    onConfirmStrike,
+    onCancelStrike,
+    onStealAnswer,
+    pendingStealFailed = false,
+    onStealFailed,
+    onConfirmStealFailed,
+    onCancelStealFailed,
+    onNextQuestion,
+    canUndo = false,
+    undoLabel = null,
+    onUndo,
     busy = false,
 }: GameBoardProps) {
     const question = game.question
@@ -42,12 +70,27 @@ export function GameBoard({
             : teamName(game.teams, game.steal_team_id)
     const questionComplete =
         game.phase === 'question_over' || game.status === 'finished'
+    const revealedAnswer =
+        variant === 'host' &&
+        (game.phase === 'awaiting_team' || game.phase === 'awaiting_play')
+            ? game.answers.find((answer) => answer.revealed)
+            : undefined
+    const controllingName =
+        game.controlling_team_id === null
+            ? null
+            : teamName(game.teams, game.controlling_team_id)
 
     return (
         <section
             className="board-shell animate-rise"
-            aria-labelledby={showDetails && questionText ? 'board-question' : undefined}
-            aria-label={showDetails && questionText ? undefined : `Question ${question.number} board`}
+            aria-labelledby={
+                showDetails && questionText ? 'board-question' : undefined
+            }
+            aria-label={
+                showDetails && questionText
+                    ? undefined
+                    : `Question ${question.number} board`
+            }
         >
             <div className="board-face">
                 <div className="board-content">
@@ -63,6 +106,7 @@ export function GameBoard({
                                     ? 'chip-live'
                                     : game.phase === 'steal' ||
                                         game.phase === 'awaiting_reveal' ||
+                                        game.phase === 'awaiting_team' ||
                                         game.phase === 'awaiting_play'
                                       ? 'chip-accent'
                                       : ''
@@ -106,7 +150,7 @@ export function GameBoard({
                                 pts
                             </span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[0.64rem] font-extrabold uppercase tracking-[0.2em] text-board-glow">
                                 Strikes
                             </span>
@@ -114,28 +158,143 @@ export function GameBoard({
                                 count={game.strikes}
                                 max={game.max_strikes}
                             />
+                            {variant === 'host' &&
+                                game.phase === 'open' &&
+                                onStrike &&
+                                (pendingStrike &&
+                                onConfirmStrike &&
+                                onCancelStrike ? (
+                                    <div
+                                        className="flex items-center gap-1.5"
+                                        role="status"
+                                    >
+                                        <span className="text-xs font-bold text-board-ink">
+                                            Add strike?
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="btn btn-danger px-3 py-2 text-[0.72rem]"
+                                            disabled={busy}
+                                            onClick={onConfirmStrike}
+                                        >
+                                            YES
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary px-3 py-2 text-[0.72rem]"
+                                            disabled={busy}
+                                            onClick={onCancelStrike}
+                                        >
+                                            NO
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        className="btn btn-danger px-3 py-2 text-[0.72rem]"
+                                        disabled={busy}
+                                        onClick={onStrike}
+                                    >
+                                        Add strike ({game.strikes}/
+                                        {game.max_strikes})
+                                    </button>
+                                ))}
+                            {variant === 'host' &&
+                                game.phase === 'steal' &&
+                                onStealFailed &&
+                                (pendingStealFailed &&
+                                onConfirmStealFailed &&
+                                onCancelStealFailed ? (
+                                    <div
+                                        className="flex items-center gap-1.5"
+                                        role="status"
+                                    >
+                                        <span className="text-xs font-bold text-board-ink">
+                                            Steal failed?
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="btn btn-danger px-3 py-2 text-[0.72rem]"
+                                            disabled={busy}
+                                            onClick={onConfirmStealFailed}
+                                        >
+                                            YES
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary px-3 py-2 text-[0.72rem]"
+                                            disabled={busy}
+                                            onClick={onCancelStealFailed}
+                                        >
+                                            NO
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary px-3 py-2 text-[0.72rem]"
+                                        disabled={busy}
+                                        onClick={onStealFailed}
+                                    >
+                                        Steal failed
+                                    </button>
+                                ))}
+                            {variant === 'host' &&
+                                game.status === 'in_progress' &&
+                                game.phase === 'question_over' &&
+                                onNextQuestion && (
+                                    <button
+                                        type="button"
+                                        className="btn btn-primary px-3 py-2 text-[0.72rem]"
+                                        disabled={busy}
+                                        onClick={onNextQuestion}
+                                    >
+                                        Next question
+                                    </button>
+                                )}
+                            {variant === 'host' && canUndo && onUndo && (
+                                <button
+                                    type="button"
+                                    className="btn btn-secondary px-3 py-2 text-[0.72rem]"
+                                    disabled={busy}
+                                    onClick={onUndo}
+                                    aria-label={
+                                        undoLabel
+                                            ? `Undo ${undoLabel}`
+                                            : 'Undo last action'
+                                    }
+                                >
+                                    Undo{undoLabel ? ` ${undoLabel}` : ''}
+                                </button>
+                            )}
                         </div>
                     </div>
 
-                    {game.phase === 'steal' && stealName && (
-                        <div
-                            className="steal-banner mt-4 flex flex-wrap items-center gap-x-3 gap-y-1"
-                            role="status"
-                        >
-                            <span className="font-display text-sm uppercase tracking-[0.04em]">
-                                STEAL CHANCE
-                            </span>
-                            <span className="text-sm font-extrabold leading-snug">
-                                {stealName} gets one steal attempt
-                                {game.bank > 0
-                                    ? ` for the ${game.bank}-point bank and the matched answer's points.`
-                                    : ' for the matched answer and its points.'}
-                            </span>
-                        </div>
-                    )}
+                    {variant === 'host' &&
+                        game.phase === 'steal' &&
+                        stealName && (
+                            <div
+                                className="steal-banner mt-4 flex flex-wrap items-center gap-x-3 gap-y-1"
+                                role="status"
+                            >
+                                <span className="font-display text-sm uppercase tracking-[0.04em]">
+                                    STEAL CHANCE
+                                </span>
+                                <span className="text-sm font-extrabold leading-snug">
+                                    {stealName} gets one steal attempt
+                                    {game.bank > 0
+                                        ? ` for the ${game.bank}-point bank and the matched answer's points.`
+                                        : ' for the matched answer and its points.'}
+                                </span>
+                            </div>
+                        )}
 
                     <ol
-                        className="mt-4 space-y-2 sm:mt-5 sm:space-y-2.5"
+                        className={`mt-4 sm:mt-5 ${
+                            variant === 'host'
+                                ? 'grid grid-cols-1 items-start gap-2 sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-3'
+                                : 'space-y-2 sm:space-y-2.5'
+                        }`}
                         aria-label="Answer board"
                     >
                         {game.answers.map((answer) => {
@@ -150,6 +309,7 @@ export function GameBoard({
                                         answer={answer}
                                         showDetails={showDetails}
                                         onReveal={onReveal}
+                                        onSteal={onStealAnswer}
                                         busy={busy}
                                         canReveal={
                                             variant === 'host' &&
@@ -169,58 +329,103 @@ export function GameBoard({
                                                 className="rounded-2xl border border-accent/45 bg-board-deep/70 p-3"
                                                 role="status"
                                             >
-                                                {!pendingTeamPick ? (
-                                                    <div className="flex flex-wrap items-center justify-between gap-3">
-                                                        <p className="text-sm font-bold leading-snug text-board-ink">
-                                                            Reveal #{answer.index + 1}?
-                                                        </p>
-                                                        <div className="flex gap-2">
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-primary min-w-20 py-2"
-                                                                disabled={busy}
-                                                                onClick={onConfirmReveal}
-                                                            >
-                                                                YES
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-secondary min-w-20 py-2"
-                                                                disabled={busy}
-                                                                onClick={onCancelReveal}
-                                                            >
-                                                                NO
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <div className="space-y-3">
-                                                        <p className="text-sm font-bold leading-snug text-board-ink">
-                                                            Which team got answer #{answer.index + 1}?
-                                                        </p>
-                                                        <div className="grid grid-cols-2 gap-2">
-                                                            {game.teams.map((team) => (
-                                                                <button
-                                                                    key={team.id}
-                                                                    type="button"
-                                                                    className="btn btn-primary py-2"
-                                                                    disabled={busy}
-                                                                    onClick={() => onPickTeam?.(team.id)}
-                                                                >
-                                                                    {team.name}
-                                                                </button>
-                                                            ))}
-                                                        </div>
+                                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                                    <p className="text-sm font-bold leading-snug text-board-ink">
+                                                        Reveal #
+                                                        {answer.index + 1}?
+                                                    </p>
+                                                    <div className="flex gap-2">
                                                         <button
                                                             type="button"
-                                                            className="btn btn-ghost w-full py-2 text-board-ink"
+                                                            className="btn btn-primary min-w-20 py-2"
                                                             disabled={busy}
-                                                            onClick={onCancelReveal}
+                                                            onClick={
+                                                                onConfirmReveal
+                                                            }
                                                         >
-                                                            Cancel
+                                                            YES
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-secondary min-w-20 py-2"
+                                                            disabled={busy}
+                                                            onClick={
+                                                                onCancelReveal
+                                                            }
+                                                        >
+                                                            NO
                                                         </button>
                                                     </div>
-                                                )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    {revealedAnswer &&
+                                        answer.index === revealedAnswer.index &&
+                                        game.phase === 'awaiting_team' &&
+                                        onAssignTeam && (
+                                            <div
+                                                className="rounded-2xl border border-accent/45 bg-board-deep/70 p-3"
+                                                role="status"
+                                            >
+                                                <p className="text-sm font-bold leading-snug text-board-ink">
+                                                    Which team got answer #
+                                                    {answer.index + 1}?
+                                                </p>
+                                                <div className="mt-3 grid grid-cols-2 gap-2">
+                                                    {game.teams.map((team) => (
+                                                        <button
+                                                            key={team.id}
+                                                            type="button"
+                                                            className="btn btn-primary py-2"
+                                                            disabled={busy}
+                                                            onClick={() =>
+                                                                onAssignTeam(
+                                                                    team.id,
+                                                                )
+                                                            }
+                                                        >
+                                                            {team.name}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    {revealedAnswer &&
+                                        answer.index === revealedAnswer.index &&
+                                        game.phase === 'awaiting_play' &&
+                                        onPlay &&
+                                        onPass && (
+                                            <div
+                                                className="rounded-2xl border border-accent/45 bg-board-deep/70 p-3"
+                                                role="status"
+                                            >
+                                                <p className="text-sm font-bold leading-snug text-board-ink">
+                                                    PASS OR PLAY
+                                                </p>
+                                                <p className="mt-1 text-xs font-semibold text-board-ink/75">
+                                                    {controllingName ??
+                                                        'Controlling team'}{' '}
+                                                    decides for question{' '}
+                                                    {game.question?.number}.
+                                                </p>
+                                                <div className="mt-3 grid grid-cols-2 gap-2">
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-primary py-2"
+                                                        disabled={busy}
+                                                        onClick={onPlay}
+                                                    >
+                                                        PLAY
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-secondary py-2"
+                                                        disabled={busy}
+                                                        onClick={onPass}
+                                                    >
+                                                        PASS
+                                                    </button>
+                                                </div>
                                             </div>
                                         )}
                                 </div>
@@ -271,6 +476,7 @@ function AnswerTile({
     canReveal,
     canSteal,
     onReveal,
+    onSteal,
     busy,
 }: {
     answer: AudienceAnswer | HostAnswer
@@ -278,6 +484,7 @@ function AnswerTile({
     canReveal: boolean
     canSteal: boolean
     onReveal?: (answer: HostAnswer) => void
+    onSteal?: (answer: HostAnswer) => void
     busy: boolean
 }) {
     const index = answer.index
@@ -338,6 +545,36 @@ function AnswerTile({
                         </span>
                         <span className="chip chip-accent hidden px-2 py-0.5 text-[0.58rem] sm:inline-flex">
                             Reveal
+                        </span>
+                    </button>
+                </div>
+            )
+        }
+
+        if (canSteal && onSteal && details.available) {
+            return (
+                <div>
+                    <button
+                        type="button"
+                        className="tile tile-key"
+                        data-tile="available"
+                        data-answer-index={index}
+                        disabled={busy}
+                        onClick={() => onSteal(details)}
+                        aria-label={`Steal with answer ${index + 1}: ${details.text} for ${details.points} points`}
+                    >
+                        <span className="tile-index" aria-hidden="true">
+                            {index + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 break-words text-left text-[0.98rem] font-extrabold leading-tight text-accent-soft sm:text-[1.2rem]">
+                            {details.text}
+                        </span>
+                        <span className="tile-points tile-points-key">
+                            {details.points}
+                            <small>PTS</small>
+                        </span>
+                        <span className="chip chip-accent hidden px-2 py-0.5 text-[0.58rem] sm:inline-flex">
+                            Steal
                         </span>
                     </button>
                 </div>
