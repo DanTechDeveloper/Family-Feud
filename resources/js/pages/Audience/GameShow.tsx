@@ -1,9 +1,15 @@
 import { Head, usePoll } from '@inertiajs/react'
 import { useEffect, useRef, useState } from 'react'
+import { FastMoneyBoard } from '../../components/FastMoneyBoard'
 import { Brand } from '../../components/Brand'
 import { GameBoard } from '../../components/GameBoard'
 import { Scoreboard } from '../../components/Scoreboard'
-import { awardSummary, pickLatestGame, teamName } from '../../lib/game'
+import {
+    awardSummary,
+    pickLatestGame,
+    roundLabel,
+    teamName,
+} from '../../lib/game'
 import type { AudienceGame } from '../../types'
 
 const POLL_INTERVAL_MS = 1300
@@ -15,8 +21,10 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
     const lastStrikeCount = useRef(game.strikes)
     const lastPhase = useRef(game.phase)
     const lastControllingTeamId = useRef(game.controlling_team_id)
+    const lastRound = useRef(game.round)
     const teamFlashTimer = useRef<number | null>(null)
     const [strikeFlash, setStrikeFlash] = useState(0)
+    const [roundFlash, setRoundFlash] = useState<string | null>(null)
     const [phaseFlash, setPhaseFlash] = useState<{
         eyebrow: string
         title: string
@@ -28,8 +36,15 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
 
     useEffect(() => {
         if (game.version < latestVersion.current) return
-        if (game.strikes > lastStrikeCount.current) {
+        if (
+            game.round === 'main' &&
+            lastRound.current === 'main' &&
+            game.strikes > lastStrikeCount.current
+        ) {
             setStrikeFlash((value) => value + 1)
+        }
+        if (game.round !== lastRound.current) {
+            setRoundFlash(game.round)
         }
         if (game.phase !== 'awaiting_play' && teamFlashTimer.current !== null) {
             window.clearTimeout(teamFlashTimer.current)
@@ -68,6 +83,7 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
         lastStrikeCount.current = game.strikes
         lastPhase.current = game.phase
         lastControllingTeamId.current = game.controlling_team_id
+        lastRound.current = game.round
         latestVersion.current = game.version
         setSnapshot((current) => pickLatestGame(current, game))
     }, [game])
@@ -77,6 +93,12 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
         const timer = window.setTimeout(() => setStrikeFlash(0), 1200)
         return () => window.clearTimeout(timer)
     }, [strikeFlash])
+
+    useEffect(() => {
+        if (!roundFlash) return
+        const timer = window.setTimeout(() => setRoundFlash(null), 1800)
+        return () => window.clearTimeout(timer)
+    }, [roundFlash])
 
     useEffect(() => {
         if (!phaseFlash) return
@@ -129,6 +151,20 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
                         </div>
                     </div>
                 )}
+                {roundFlash && (
+                    <div
+                        className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+                        aria-hidden="true"
+                    >
+                        <div className="phase-flash">
+                            <p className="phase-flash-eyebrow">Round</p>
+                            <p className="phase-flash-title">
+                                {roundLabel(roundFlash)}
+                            </p>
+                            <p className="phase-flash-sub">Get ready</p>
+                        </div>
+                    </div>
+                )}
                 {phaseFlash && (
                     <div
                         className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
@@ -162,8 +198,18 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
                             Waiting for the host to start the game…
                         </p>
                     </section>
+                ) : snapshot.round === 'fast_money' && snapshot.fast_money ? (
+                    <FastMoneyBoard
+                        key={`fast-money-${snapshot.version}`}
+                        game={snapshot}
+                        variant="audience"
+                    />
                 ) : snapshot.question ? (
-                    <GameBoard game={snapshot} variant="audience" />
+                    <GameBoard
+                        key={`${snapshot.round}-${snapshot.question.number}`}
+                        game={snapshot}
+                        variant="audience"
+                    />
                 ) : null}
             </main>
         </div>

@@ -15,9 +15,10 @@ trait CreatesGameData
         array $answerTexts = ['School Bag', 'Notebook', 'Ballpen', 'Lunch Box', 'Water Bottle', 'Books'],
         array $points = [35, 25, 20, 10, 7, 3],
     ): Question {
-        $position = (int) $survey->questions()->max('position') + 1;
+        $position = (int) $survey->mainQuestions()->max('position') + 1;
         $question = Question::factory()->create([
             'survey_id' => $survey->id,
+            'kind' => Question::KIND_MAIN,
             'text' => $text,
             'position' => $position,
         ]);
@@ -40,6 +41,36 @@ trait CreatesGameData
     ): Survey {
         $survey = Survey::factory()->create(['title' => $title]);
         $this->addQuestion($survey, $questionText);
+
+        return $survey->fresh(['questions.answers']);
+    }
+
+    /**
+     * @param  int|array<int, int>  $answers
+     */
+    protected function addFastMoneySegment(Survey $survey, int $questions = 5, int|array $answers = 5): Survey
+    {
+        $points = [30, 20, 15, 10, 8, 6, 4, 3, 2, 2];
+        $answerCounts = is_array($answers) ? array_values($answers) : array_fill(0, $questions, $answers);
+
+        for ($questionPosition = 1; $questionPosition <= $questions; $questionPosition++) {
+            $question = Question::factory()->create([
+                'survey_id' => $survey->id,
+                'kind' => Question::KIND_FAST_MONEY,
+                'text' => "Fast Money Question {$questionPosition}",
+                'position' => $questionPosition,
+            ]);
+
+            $answerCount = $answerCounts[$questionPosition - 1] ?? 0;
+            for ($answerPosition = 1; $answerPosition <= $answerCount; $answerPosition++) {
+                Answer::factory()->create([
+                    'question_id' => $question->id,
+                    'text' => "Fast Money {$questionPosition} Answer {$answerPosition}",
+                    'points' => $points[$answerPosition - 1] ?? 5,
+                    'position' => $answerPosition,
+                ]);
+            }
+        }
 
         return $survey->fresh(['questions.answers']);
     }

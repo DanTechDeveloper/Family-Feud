@@ -133,6 +133,7 @@ class HostAudienceHttpTest extends TestCase
                 ->where('game.teams.0.members', $firstMembers)
                 ->where('game.teams.1.members', $secondMembers)
                 ->has('game.answers', 0)
+                ->where('game.has_fast_money', false)
                 ->where('audienceUrl', route('audience.games.show', $game))
                 ->where('actionsUrl', route('host.games.action', $game)));
     }
@@ -366,10 +367,13 @@ class HostAudienceHttpTest extends TestCase
                 ->where('game.title', 'Audience Safe Survey')
                 ->where('game.version', $game->version)
                 ->where('game.status', GameSession::STATUS_IN_PROGRESS)
+                ->where('game.round', 'main')
                 ->missing('game.question.text')
                 ->missing('game.question.id')
+                ->where('game.question.kind', 'main')
                 ->where('game.question.number', 1)
                 ->where('game.question.total', 1)
+                ->missing('game.has_fast_money')
                 ->has('game.answers', 6)
                 ->where('game.answers.0.revealed', true)
                 ->where('game.answers.0.text', 'Revealed Answer')
@@ -495,6 +499,7 @@ class HostAudienceHttpTest extends TestCase
 
         $this->actingAs($user)->get($showUrl)
             ->assertInertia(fn (Assert $page) => $page
+                ->where('game.round', 'main')
                 ->where('game.can_undo', false)
                 ->where('game.undo_label', null)
                 ->missing('game.undo_state'));
@@ -623,6 +628,212 @@ class HostAudienceHttpTest extends TestCase
                 ->missing('game.answers.5.points')
                 ->missing('game.can_undo')
                 ->missing('game.undo_label'));
+    }
+
+    public function test_host_can_switch_to_fast_money_and_drive_the_dedicated_fast_money_flow(): void
+    {
+        $user = User::factory()->create();
+        $survey = $this->createSampleSurvey();
+        $survey = $this->addFastMoneySegment($survey);
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $service = app(GameSessionService::class);
+        $game = $service->create($survey, $firstTeam, $secondTeam);
+
+        $showUrl = route('host.games.show', $game);
+        $actionUrl = route('host.games.action', $game);
+
+        $post = function (array $payload) use ($user, $showUrl, $actionUrl, &$game) {
+            $response = $this->actingAs($user)
+                ->from($showUrl)
+                ->post($actionUrl, [...$payload, 'version' => $game->version]);
+            $game->refresh();
+
+            return $response;
+        };
+
+        $post(['action' => 'set_round', 'round' => 'fast_money'])->assertSessionHasErrors('action');
+
+        $game = $service->start($game, $game->version);
+        $post(['action' => 'set_round', 'round' => 'fast_money'])->assertSessionHasErrors('action');
+
+        $mainAnswers = $game->currentQuestion()->answers;
+        $game = $service->revealAnswer($game, $mainAnswers[0]->id, $game->version);
+        $game = $service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $service->choosePlayOrPass($game, false, $game->version);
+        foreach ($mainAnswers->slice(1) as $answer) {
+            $game = $service->revealAnswer($game, $answer->id, $game->version);
+        }
+
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+
+        $this->actingAs($user)
+            ->get($showUrl)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.round', 'main')
+                ->where('game.has_fast_money', true)
+                ->where('game.question.kind', 'main')
+                ->where('game.question.number', 1)
+                ->where('game.question.total', 1));
+
+        $post(['action' => 'set_round', 'round' => 'fast_money'])->assertRedirect($showUrl);
+
+        $this->assertSame('fast_money', $game->round);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_SETUP, $game->phase);
+        $this->assertSame($game->teams[0]->id, $game->fast_money_team_id);
+        $this->assertSame(0, $game->current_question_index);
+        $this->assertNull($game->controlling_team_id);
+        $this->assertNull($game->last_award_reason);
+
+        $this->actingAs($user)
+            ->get($showUrl)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.round', 'fast_money')
+                ->where('game.phase', GameSession::PHASE_FAST_MONEY_SETUP)
+                ->where('game.has_fast_money', true)
+                ->where('game.fast_money.team_name', 'Team A')
+                ->where('game.fast_money.questions.0.number', 1)
+                ->where('game.fast_money.questions.0.text', 'Fast Money Question 1')
+                ->has('game.fast_money.questions.0.answers', 5)
+                ->has('game.fast_money.team_members'));
+
+        $audienceResponse = $this->get(route('audience.games.show', $game));
+        $audienceResponse->assertInertia(fn (Assert $page) => $page
+            ->where('game.round', 'fast_money')
+            ->where('game.fast_money.team_name', 'Team A')
+            ->has('game.fast_money.questions', 5)
+            ->where('game.fast_money.questions.0.number', 1)
+            ->missing('game.fast_money.questions.0.text')
+            ->missing('game.fast_money.questions.0.answers')
+            ->missing('game.fast_money.team_members')
+            ->missing('game.has_fast_money')
+            ->missing('game.can_undo')
+            ->missing('game.undo_label')
+            ->missing('game.undo_state'));
+        $audienceResponse->assertDontSee('Fast Money Question 1');
+        $audienceResponse->assertDontSee('Fast Money 1 Answer 1');
+
+        $post(['action' => 'reveal', 'answer_id' => $mainAnswers[0]->id])->assertSessionHasErrors('action');
+        $this->assertSame('fast_money', $game->round);
+        $post(['action' => 'set_round', 'round' => 'main'])->assertSessionHasErrors('action');
+        $this->assertSame('fast_money', $game->fresh()->round);
+
+        $post(['action' => 'undo'])->assertRedirect($showUrl);
+        $this->assertSame('main', $game->round);
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertNull($game->fast_money_team_id);
+
+        $game->teams()->whereKey($game->teams[1]->id)->update(['score' => 100]);
+        $game = $game->fresh(['teams.members', 'questions.answers', 'fastMoneyAnswers']);
+
+        $post(['action' => 'set_round', 'round' => 'fast_money'])->assertSessionHasErrors('action');
+        $post([
+            'action' => 'set_round',
+            'round' => 'fast_money',
+            'team_id' => $game->teams[1]->id,
+        ])->assertRedirect($showUrl);
+        $this->assertSame($game->teams[1]->id, $game->fast_money_team_id);
+
+        $post([
+            'action' => 'setup_fast_money',
+            'player_one_name' => 'Juan',
+            'player_two_name' => 'Maria',
+        ])->assertRedirect($showUrl);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_ANSWERS, $game->phase);
+
+        $post([
+            'action' => 'submit_fast_money_answers',
+            'answers' => ['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'],
+        ])->assertRedirect($showUrl);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $game->phase);
+
+        $this->actingAs($user)->get($showUrl)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.fast_money.player_one_name', 'Juan')
+                ->where('game.fast_money.questions.0.player_one.text', 'Apple')
+                ->where('game.fast_money.questions.0.player_one.judged', false));
+        $audienceResponse = $this->get(route('audience.games.show', $game));
+        $audienceResponse->assertInertia(fn (Assert $page) => $page
+            ->where('game.fast_money.questions.0.player_one.text', null)
+            ->where('game.fast_money.questions.0.player_one.judged', false)
+            ->missing('game.fast_money.questions.0.text')
+            ->missing('game.fast_money.questions.0.answers'));
+        $audienceResponse->assertDontSee('Apple');
+        $audienceResponse->assertDontSee('Banana');
+
+        $fastMoneyQuestions = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->values();
+        foreach ([0, 2, null, 1, 4] as $index => $choice) {
+            $payload = ['action' => 'judge_fast_money_answer'];
+            if ($choice !== null) {
+                $payload['game_answer_id'] = $fastMoneyQuestions[$index]->answers[$choice]->id;
+            }
+            $post($payload)->assertRedirect($showUrl);
+        }
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
+
+        $post([
+            'action' => 'submit_fast_money_answers',
+            'answers' => [' apple ', 'Grape', 'Honeydew', 'Ice', 'Jam'],
+        ])->assertSessionHasErrors('action');
+        $this->assertStringContainsString(
+            'Nakuha na ang sagot, ano pa?',
+            (string) session('errors')->first('action'),
+        );
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
+
+        $post([
+            'action' => 'submit_fast_money_answers',
+            'answers' => ['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'],
+        ])->assertRedirect($showUrl);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
+
+        $audienceResponse = $this->get(route('audience.games.show', $game));
+        $audienceResponse->assertInertia(fn (Assert $page) => $page
+            ->where('game.fast_money.questions.0.player_one.text', 'Apple')
+            ->where('game.fast_money.questions.0.player_two.text', null)
+            ->where('game.fast_money.questions.0.player_two.judged', false));
+        $audienceResponse->assertDontSee('Fig');
+        $audienceResponse->assertDontSee('Grape');
+
+        foreach ([3, null, 1, 2, 0] as $index => $choice) {
+            $payload = ['action' => 'judge_fast_money_answer'];
+            if ($choice !== null) {
+                $payload['game_answer_id'] = $fastMoneyQuestions[$index]->answers[$choice]->id;
+            }
+            $post($payload)->assertRedirect($showUrl);
+        }
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
+
+        $this->actingAs($user)->get($showUrl)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('game.fast_money.player_one_total', 73)
+                ->where('game.fast_money.player_two_total', 75)
+                ->where('game.fast_money.combined_total', 148)
+                ->where('game.winner_team_ids', []));
+
+        $audienceResponse = $this->get(route('audience.games.show', $game));
+        $audienceResponse->assertInertia(fn (Assert $page) => $page
+            ->where('game.fast_money.combined_total', 148)
+            ->where('game.fast_money.questions.0.player_one.matched_answer.top_answer', true)
+            ->where('game.fast_money.questions.1.player_two.no_match', true)
+            ->missing('game.fast_money.questions.0.answers')
+            ->missing('game.fast_money.questions.0.text')
+            ->missing('game.fast_money.team_members')
+            ->missing('game.can_undo')
+            ->missing('game.undo_label')
+            ->missing('game.undo_state'));
+        $audienceResponse->assertDontSee('Fast Money Question 1');
+        $audienceResponse->assertDontSee('Fast Money 1 Answer 5');
+
+        $post(['action' => 'undo'])->assertRedirect($showUrl);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
+        $this->assertSame(4, $game->current_question_index);
+        $this->assertNull($game->completed_at);
+
+        $post(['action' => 'set_round', 'round' => 'nope'])->assertSessionHasErrors('round');
     }
 
     public function test_csrf_protection_rejects_host_mutations_without_a_token(): void

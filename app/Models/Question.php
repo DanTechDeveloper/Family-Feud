@@ -9,11 +9,15 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['survey_id', 'text', 'position'])]
+#[Fillable(['survey_id', 'kind', 'text', 'position'])]
 class Question extends Model
 {
     /** @use HasFactory<QuestionFactory> */
     use HasFactory;
+
+    public const KIND_MAIN = 'main';
+
+    public const KIND_FAST_MONEY = 'fast_money';
 
     /**
      * @return BelongsTo<Survey, $this>

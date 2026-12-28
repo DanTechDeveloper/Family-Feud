@@ -1,6 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react'
 import { useState } from 'react'
 import { AppShell } from '../../components/AppShell'
+import { FastMoneyBoard } from '../../components/FastMoneyBoard'
 import { GameBoard } from '../../components/GameBoard'
 import { Scoreboard } from '../../components/Scoreboard'
 import { memberCountLabel, winnerNames } from '../../lib/game'
@@ -11,6 +12,11 @@ type ActionPayload = {
     answer_id?: number
     team_id?: number
     outcome?: 'success' | 'fail'
+    round?: 'main' | 'fast_money'
+    player_one_name?: string
+    player_two_name?: string
+    answers?: string[]
+    game_answer_id?: number | null
 }
 
 export default function GameShow({
@@ -86,25 +92,12 @@ export default function GameShow({
                 </div>
             </div>
 
-            {errors.action && (
-                <p className="error-banner mt-4" role="alert">
-                    {errors.action}
-                </p>
-            )}
-            {errors.outcome && (
-                <p className="error-banner mt-4" role="alert">
-                    {errors.outcome}
-                </p>
-            )}
-            {errors.answer_id && (
-                <p className="error-banner mt-4" role="alert">
-                    {errors.answer_id}
-                </p>
-            )}
-            {errors.team_id && (
-                <p className="error-banner mt-4" role="alert">
-                    {errors.team_id}
-                </p>
+            {Object.entries(errors).map(([key, message]) =>
+                message ? (
+                    <p key={key} className="error-banner mt-4" role="alert">
+                        {message}
+                    </p>
+                ) : null,
             )}
 
             <div className="mt-5">
@@ -150,9 +143,41 @@ export default function GameShow({
                         {busy ? 'Starting…' : 'Start game'}
                     </button>
                 </section>
+            ) : game.round === 'fast_money' ? (
+                <div className="mt-5">
+                    <FastMoneyBoard
+                        key={game.version}
+                        game={game}
+                        variant="host"
+                        busy={busy}
+                        onSetup={(playerOneName, playerTwoName) =>
+                            runAction({
+                                action: 'setup_fast_money',
+                                player_one_name: playerOneName,
+                                player_two_name: playerTwoName,
+                            })
+                        }
+                        onSubmitAnswers={(answers) =>
+                            runAction({
+                                action: 'submit_fast_money_answers',
+                                answers,
+                            })
+                        }
+                        onJudge={(gameAnswerId) =>
+                            runAction({
+                                action: 'judge_fast_money_answer',
+                                game_answer_id: gameAnswerId,
+                            })
+                        }
+                        canUndo={game.can_undo}
+                        undoLabel={game.undo_label}
+                        onUndo={() => runAction({ action: 'undo' })}
+                    />
+                </div>
             ) : (
                 <div className="mt-5">
                     <GameBoard
+                        key={`${game.round}-${game.question?.number ?? 0}`}
                         game={game}
                         variant="host"
                         busy={busy}
@@ -219,6 +244,15 @@ export default function GameShow({
                         onCancelStealFailed={() => setPendingStealFailed(false)}
                         onNextQuestion={() =>
                             runAction({ action: 'next_question' })
+                        }
+                        onSwitchToFastMoney={(teamId) =>
+                            runAction({
+                                action: 'set_round',
+                                round: 'fast_money',
+                                ...(teamId === undefined
+                                    ? {}
+                                    : { team_id: teamId }),
+                            })
                         }
                         canUndo={game.can_undo}
                         undoLabel={game.undo_label}

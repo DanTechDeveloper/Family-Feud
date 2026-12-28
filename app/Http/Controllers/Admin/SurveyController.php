@@ -3,12 +3,12 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\Answer;
 use App\Models\Question;
 use App\Models\Survey;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -18,13 +18,17 @@ class SurveyController extends Controller
     {
         return Inertia::render('Admin/SurveysIndex', [
             'surveys' => Survey::query()
-                ->withCount('questions')
+                ->withCount([
+                    'questions as main_questions_count' => fn ($query) => $query->where('kind', Question::KIND_MAIN),
+                    'questions as fast_money_questions_count' => fn ($query) => $query->where('kind', Question::KIND_FAST_MONEY),
+                ])
                 ->orderBy('title')
                 ->get()
                 ->map(fn (Survey $survey): array => [
                     'id' => $survey->id,
                     'title' => $survey->title,
-                    'questions_count' => $survey->questions_count,
+                    'main_questions_count' => $survey->main_questions_count,
+                    'fast_money_questions_count' => $survey->fast_money_questions_count,
                 ])
                 ->all(),
         ]);
@@ -36,30 +40,16 @@ class SurveyController extends Controller
             'title' => ['required', 'string', 'max:150'],
         ]);
 
-        Survey::create(['title' => trim($data['title'])]);
+        Survey::create([
+            'title' => trim($data['title']),
+        ]);
 
         return redirect()->route('admin.surveys.index');
     }
 
-    public function edit(Survey $survey): Response
+    public function edit(Survey $survey): RedirectResponse
     {
-        $survey->load('questions.answers');
-
-        return Inertia::render('Admin/SurveysEdit', [
-            'survey' => [
-                'id' => $survey->id,
-                'title' => $survey->title,
-                'questions' => $survey->questions->map(fn (Question $question): array => [
-                    'id' => $question->id,
-                    'text' => $question->text,
-                    'position' => $question->position,
-                    'answers' => $question->answers->map(fn (Answer $answer): array => [
-                        'text' => $answer->text,
-                        'points' => $answer->points,
-                    ])->all(),
-                ])->all(),
-            ],
-        ]);
+        return redirect()->route('admin.questions.index', ['survey' => $survey->id]);
     }
 
     public function update(Request $request, Survey $survey): RedirectResponse
@@ -68,9 +58,11 @@ class SurveyController extends Controller
             'title' => ['required', 'string', 'max:150'],
         ]);
 
-        $survey->update(['title' => trim($data['title'])]);
+        $survey->update([
+            'title' => trim($data['title']),
+        ]);
 
-        return redirect()->route('admin.surveys.edit', $survey);
+        return redirect()->route('admin.questions.index', ['survey' => $survey->id]);
     }
 
     public function destroy(Survey $survey): RedirectResponse
@@ -79,6 +71,16 @@ class SurveyController extends Controller
         $survey->delete();
 
         return redirect()->route('admin.surveys.index');
+    }
+
+    public function destroyFastMoney(Survey $survey): RedirectResponse
+    {
+        Question::query()
+            ->where('survey_id', $survey->id)
+            ->where('kind', Question::KIND_FAST_MONEY)
+            ->delete();
+
+        return redirect()->route('admin.questions.index', ['survey' => $survey->id]);
     }
 
     public function moveQuestion(Request $request, Survey $survey, Question $question): RedirectResponse
@@ -91,8 +93,14 @@ class SurveyController extends Controller
             'direction' => ['required', 'in:up,down'],
         ]);
 
+        if ($question->kind === Question::KIND_FAST_MONEY) {
+            throw ValidationException::withMessages([
+                'direction' => 'Fast Money questions have a fixed order.',
+            ]);
+        }
+
         DB::transaction(function () use ($survey, $question, $data): void {
-            $questions = $survey->questions()->get()->values();
+            $questions = $survey->mainQuestions()->get()->values();
             $index = $questions->search(fn (Question $item): bool => $item->id === $question->id);
 
             if ($index === false) {
@@ -114,6 +122,6 @@ class SurveyController extends Controller
             }
         });
 
-        return redirect()->route('admin.surveys.edit', $survey);
+        return redirect()->route('admin.questions.index', ['survey' => $survey->id]);
     }
 }

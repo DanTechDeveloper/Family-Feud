@@ -5,7 +5,8 @@ import { AppShell } from '../../components/AppShell'
 interface SurveyRow {
     id: number
     title: string
-    questions_count: number
+    main_questions_count: number
+    fast_money_questions_count: number
 }
 
 export default function SurveysIndex({ surveys }: { surveys: SurveyRow[] }) {
@@ -42,7 +43,8 @@ export default function SurveysIndex({ surveys }: { surveys: SurveyRow[] }) {
                         Surveys
                     </h1>
                     <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-muted">
-                        Group six-answer questions into surveys, then pick a
+                        Select a survey to manage its Main Game questions and
+                        optional 5-question Fast Money segment, then pick a
                         survey when creating a host game session.
                     </p>
                 </div>
@@ -65,32 +67,38 @@ export default function SurveysIndex({ surveys }: { surveys: SurveyRow[] }) {
                                     key={survey.id}
                                     className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-canvas/40 p-4"
                                 >
-                                    <div>
+                                    <Link
+                                        href={`/admin/questions?survey=${survey.id}`}
+                                        className="min-w-0 flex-1"
+                                    >
                                         <p className="text-base font-extrabold text-ink">
                                             {survey.title}
                                         </p>
                                         <p className="mt-1 text-xs font-semibold uppercase tracking-[0.12em] text-ink-faint">
-                                            {survey.questions_count}{' '}
-                                            {survey.questions_count === 1
+                                            Main: {survey.main_questions_count}{' '}
+                                            {survey.main_questions_count === 1
                                                 ? 'question'
-                                                : 'questions'}
+                                                : 'questions'}{' '}
+                                            · Fast Money:{' '}
+                                            {survey.fast_money_questions_count ===
+                                            0
+                                                ? 'Not set'
+                                                : survey.fast_money_questions_count ===
+                                                    5
+                                                  ? '5 questions'
+                                                  : survey.fast_money_questions_count <
+                                                      5
+                                                    ? `${survey.fast_money_questions_count} questions (incomplete)`
+                                                    : `${survey.fast_money_questions_count} questions (invalid)`}
                                         </p>
-                                    </div>
-                                    <div className="flex gap-2">
-                                        <Link
-                                            href={`/admin/surveys/${survey.id}/edit`}
-                                            className="btn btn-secondary min-h-11 px-4 py-2 text-sm"
-                                        >
-                                            Open
-                                        </Link>
-                                        <button
-                                            type="button"
-                                            className="btn btn-ghost min-h-11 text-danger"
-                                            onClick={() => remove(survey)}
-                                        >
-                                            Delete
-                                        </button>
-                                    </div>
+                                    </Link>
+                                    <button
+                                        type="button"
+                                        className="btn btn-ghost min-h-11 text-danger"
+                                        onClick={() => remove(survey)}
+                                    >
+                                        Delete
+                                    </button>
                                 </li>
                             ))}
                         </ul>

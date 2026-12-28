@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 
 #[Fillable([
     'survey_id',
@@ -26,6 +27,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'undo_state',
     'started_at',
     'completed_at',
+    'round',
+    'fast_money_team_id',
+    'fast_money_player_one_name',
+    'fast_money_player_two_name',
 ])]
 class GameSession extends Model
 {
@@ -38,6 +43,10 @@ class GameSession extends Model
 
     public const STATUS_FINISHED = 'finished';
 
+    public const ROUND_MAIN = 'main';
+
+    public const ROUND_FAST_MONEY = 'fast_money';
+
     public const PHASE_AWAITING_REVEAL = 'awaiting_reveal';
 
     public const PHASE_AWAITING_TEAM = 'awaiting_team';
@@ -49,6 +58,18 @@ class GameSession extends Model
     public const PHASE_STEAL = 'steal';
 
     public const PHASE_QUESTION_OVER = 'question_over';
+
+    public const PHASE_FAST_MONEY_SETUP = 'fast_money_setup';
+
+    public const PHASE_FAST_MONEY_P1_ANSWERS = 'fast_money_p1_answers';
+
+    public const PHASE_FAST_MONEY_P1_REVEAL = 'fast_money_p1_reveal';
+
+    public const PHASE_FAST_MONEY_P2_ANSWERS = 'fast_money_p2_answers';
+
+    public const PHASE_FAST_MONEY_P2_REVEAL = 'fast_money_p2_reveal';
+
+    public const PHASE_FAST_MONEY_RESULTS = 'fast_money_results';
 
     public const MAX_STRIKES = 3;
 
@@ -63,6 +84,7 @@ class GameSession extends Model
             'strikes' => 'integer',
             'last_award_amount' => 'integer',
             'version' => 'integer',
+            'fast_money_team_id' => 'integer',
             'undo_state' => 'array',
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
@@ -109,13 +131,46 @@ class GameSession extends Model
         return $this->belongsTo(GameSessionTeam::class, 'steal_team_id');
     }
 
+    /**
+     * @return BelongsTo<GameSessionTeam, $this>
+     */
+    public function fastMoneyTeam(): BelongsTo
+    {
+        return $this->belongsTo(GameSessionTeam::class, 'fast_money_team_id');
+    }
+
+    /**
+     * @return HasMany<GameFastMoneyAnswer, $this>
+     */
+    public function fastMoneyAnswers(): HasMany
+    {
+        return $this->hasMany(GameFastMoneyAnswer::class);
+    }
+
+    /**
+     * @return Collection<int, GameQuestion>
+     */
+    public function segmentQuestions(?string $round = null): Collection
+    {
+        $round ??= $this->round ?? self::ROUND_MAIN;
+
+        return $this->questions
+            ->where('kind', $round)
+            ->values();
+    }
+
+    public function hasFastMoney(): bool
+    {
+        return $this->questions
+            ->contains(fn (GameQuestion $question): bool => $question->kind === self::ROUND_FAST_MONEY);
+    }
+
     public function currentQuestion(): ?GameQuestion
     {
         if ($this->current_question_index === null) {
             return null;
         }
 
-        return $this->questions
-            ->firstWhere('position', $this->current_question_index + 1);
+        return $this->segmentQuestions()->get($this->current_question_index);
     }
 }

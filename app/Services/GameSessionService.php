@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Models\GameAnswer;
+use App\Models\GameFastMoneyAnswer;
 use App\Models\GameQuestion;
 use App\Models\GameSession;
 use App\Models\GameSessionTeam;
+use App\Models\Question;
 use App\Models\Survey;
 use App\Models\Team;
 use DomainException;
@@ -27,17 +29,32 @@ class GameSessionService
         }
 
         $survey->load('questions.answers');
-        if ($survey->questions->isEmpty()) {
+        $mainQuestions = $survey->questions
+            ->filter(fn (Question $question): bool => $question->kind === Question::KIND_MAIN)
+            ->values();
+
+        if ($mainQuestions->isEmpty()) {
             throw new DomainException('Add at least one question to the survey before starting a game.');
         }
 
-        foreach ($survey->questions as $question) {
+        foreach ($mainQuestions as $question) {
             if ($question->answers->count() !== 6 || $question->answers->sum('points') !== 100) {
-                throw new DomainException('Every question needs exactly six answers totaling 100 points before starting a game.');
+                throw new DomainException('Every Main Game question needs exactly six answers totaling 100 points before starting a game.');
             }
         }
 
-        return DB::transaction(function () use ($survey, $firstTeam, $secondTeam): GameSession {
+        $fastMoneyQuestions = $survey->questions
+            ->filter(fn (Question $question): bool => $question->kind === Question::KIND_FAST_MONEY)
+            ->values();
+
+        $fastMoneyComplete = $fastMoneyQuestions->count() === Survey::FAST_MONEY_QUESTION_COUNT
+            && $fastMoneyQuestions->every(fn (Question $question): bool => $question->answers->count() === Survey::FAST_MONEY_ANSWER_COUNT);
+
+        $snapshotQuestions = $mainQuestions
+            ->concat($fastMoneyComplete ? $fastMoneyQuestions : collect())
+            ->values();
+
+        return DB::transaction(function () use ($survey, $firstTeam, $secondTeam, $snapshotQuestions): GameSession {
             Team::query()
                 ->whereKey([$firstTeam->id, $secondTeam->id])
                 ->orderBy('id')
@@ -60,6 +77,7 @@ class GameSessionService
                 'survey_id' => $survey->id,
                 'survey_title' => $survey->title,
                 'status' => GameSession::STATUS_PENDING,
+                'round' => GameSession::ROUND_MAIN,
                 'version' => 1,
             ]);
 
@@ -79,8 +97,9 @@ class GameSessionService
                 }
             }
 
-            foreach ($survey->questions->values() as $questionIndex => $question) {
+            foreach ($snapshotQuestions as $questionIndex => $question) {
                 $gameQuestion = $game->questions()->create([
+                    'kind' => $question->kind,
                     'text' => $question->text,
                     'position' => $questionIndex + 1,
                 ]);
@@ -108,7 +127,7 @@ class GameSessionService
             }
 
             $firstTeam = $game->teams->first();
-            $firstQuestion = $game->questions->first();
+            $firstQuestion = $game->segmentQuestions(GameSession::ROUND_MAIN)->first();
 
             if (! $firstTeam || ! $firstQuestion) {
                 throw new DomainException('This game is missing teams or questions.');
@@ -145,6 +164,7 @@ class GameSessionService
     {
         return DB::transaction(function () use ($game, $pass, $expectedVersion): GameSession {
             $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureMainRound($game);
             $this->ensurePlayingPhase($game, GameSession::PHASE_AWAITING_PLAY, 'The play/pass decision is not open right now.');
 
             $nextControllingTeamId = null;
@@ -169,6 +189,7 @@ class GameSessionService
     {
         return DB::transaction(function () use ($game, $answerId, $expectedVersion): GameSession {
             $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureMainRound($game);
 
             if ($game->status !== GameSession::STATUS_IN_PROGRESS || ! in_array($game->phase, [GameSession::PHASE_AWAITING_REVEAL, GameSession::PHASE_OPEN], true)) {
                 throw new DomainException('Answers can only be revealed while answering.');
@@ -202,6 +223,7 @@ class GameSessionService
     {
         return DB::transaction(function () use ($game, $teamId, $expectedVersion): GameSession {
             $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureMainRound($game);
 
             if ($game->status !== GameSession::STATUS_IN_PROGRESS || $game->phase !== GameSession::PHASE_AWAITING_TEAM) {
                 throw new DomainException('No revealed answer is waiting for a team.');
@@ -221,6 +243,7 @@ class GameSessionService
     {
         return DB::transaction(function () use ($game, $expectedVersion): GameSession {
             $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureMainRound($game);
             $this->ensurePlayingPhase($game, GameSession::PHASE_OPEN, 'Strikes only apply during open play.');
 
             if ($game->strikes >= GameSession::MAX_STRIKES) {
@@ -245,6 +268,7 @@ class GameSessionService
     {
         return DB::transaction(function () use ($game, $outcome, $answerId, $expectedVersion): GameSession {
             $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureMainRound($game);
             $this->ensurePlayingPhase($game, GameSession::PHASE_STEAL, 'There is no steal in progress.');
             $stealTeamId = $this->requiredTeamId($game->steal_team_id);
 
@@ -281,13 +305,14 @@ class GameSessionService
     {
         return DB::transaction(function () use ($game, $expectedVersion): GameSession {
             $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureMainRound($game);
 
             if ($game->status !== GameSession::STATUS_IN_PROGRESS || $game->phase !== GameSession::PHASE_QUESTION_OVER) {
                 throw new DomainException('Finish the current question before moving on.');
             }
 
             $nextIndex = ($game->current_question_index ?? 0) + 1;
-            $nextQuestion = $game->questions->firstWhere('position', $nextIndex + 1);
+            $nextQuestion = $game->segmentQuestions()->get($nextIndex);
             if (! $nextQuestion) {
                 throw new DomainException('That was the final question.');
             }
@@ -305,6 +330,201 @@ class GameSessionService
                 'last_award_amount' => 0,
                 'last_award_reason' => null,
             ]);
+
+            return $this->commit($game);
+        });
+    }
+
+    public function setupFastMoney(
+        GameSession $game,
+        string $playerOneName,
+        string $playerTwoName,
+        int $expectedVersion,
+    ): GameSession {
+        return DB::transaction(function () use ($game, $playerOneName, $playerTwoName, $expectedVersion): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureFastMoneyPhase(
+                $game,
+                GameSession::PHASE_FAST_MONEY_SETUP,
+                'Fast Money player setup is not open right now.',
+            );
+
+            $playerOneName = trim($playerOneName);
+            $playerTwoName = trim($playerTwoName);
+
+            if ($playerOneName === '' || $playerTwoName === '') {
+                throw new DomainException('Enter both Fast Money player names.');
+            }
+
+            if (mb_strlen($playerOneName) > 100 || mb_strlen($playerTwoName) > 100) {
+                throw new DomainException('Fast Money player names must be 100 characters or fewer.');
+            }
+
+            $this->captureUndo($game, 'Fast Money setup');
+
+            $game->fill([
+                'fast_money_player_one_name' => $playerOneName,
+                'fast_money_player_two_name' => $playerTwoName,
+                'phase' => GameSession::PHASE_FAST_MONEY_P1_ANSWERS,
+                'current_question_index' => 0,
+            ]);
+
+            return $this->commit($game);
+        });
+    }
+
+    /**
+     * @param  array<int, string>  $answers
+     */
+    public function submitFastMoneyAnswers(GameSession $game, array $answers, int $expectedVersion): GameSession
+    {
+        return DB::transaction(function () use ($game, $answers, $expectedVersion): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+
+            $isPlayerOne = $game->phase === GameSession::PHASE_FAST_MONEY_P1_ANSWERS;
+            $isPlayerTwo = $game->phase === GameSession::PHASE_FAST_MONEY_P2_ANSWERS;
+
+            if ($game->status !== GameSession::STATUS_IN_PROGRESS
+                || $game->round !== GameSession::ROUND_FAST_MONEY
+                || (! $isPlayerOne && ! $isPlayerTwo)) {
+                throw new DomainException('Fast Money answers are not open right now.');
+            }
+
+            $questions = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->values();
+            if ($questions->count() !== Survey::FAST_MONEY_QUESTION_COUNT) {
+                throw new DomainException('This Fast Money segment is incomplete.');
+            }
+
+            $values = array_values($answers);
+            if (count($values) !== Survey::FAST_MONEY_QUESTION_COUNT) {
+                throw new DomainException('Enter all five Fast Money answers.');
+            }
+
+            $normalized = [];
+            foreach ($questions as $index => $question) {
+                $text = trim((string) ($values[$index] ?? ''));
+                if ($text === '') {
+                    throw new DomainException('Enter an answer for Fast Money question '.($index + 1).'.');
+                }
+                if (mb_strlen($text) > 150) {
+                    throw new DomainException('Fast Money answers must be 150 characters or fewer.');
+                }
+                $normalized[$question->id] = $text;
+            }
+
+            $playerNumber = $isPlayerOne ? 1 : 2;
+            $playerTwoName = $game->fast_money_player_two_name;
+
+            if ($isPlayerTwo) {
+                $playerOneAnswers = $game->fastMoneyAnswers
+                    ->where('player_number', 1)
+                    ->keyBy('game_question_id');
+                $playerOneName = $game->fast_money_player_one_name ?? 'Player 1';
+
+                foreach ($questions as $index => $question) {
+                    $playerOneAnswer = $playerOneAnswers->get($question->id);
+                    if ($playerOneAnswer && mb_strtolower(trim($playerOneAnswer->text)) === mb_strtolower($normalized[$question->id])) {
+                        throw new DomainException(
+                            'Nakuha na ang sagot, ano pa? Question '.($index + 1).' is already '.$playerOneName."'s answer.",
+                        );
+                    }
+                }
+            } else {
+                $playerOneName = $game->fast_money_player_one_name;
+            }
+
+            $this->captureUndo(
+                $game,
+                'Submit '.($playerNumber === 1 ? $playerOneName : ($playerTwoName ?? 'Player 2'))."'s answers",
+            );
+
+            foreach ($questions as $question) {
+                GameFastMoneyAnswer::query()->create([
+                    'game_session_id' => $game->id,
+                    'game_question_id' => $question->id,
+                    'player_number' => $playerNumber,
+                    'text' => $normalized[$question->id],
+                ]);
+            }
+
+            $game->fill([
+                'phase' => $isPlayerOne
+                    ? GameSession::PHASE_FAST_MONEY_P1_REVEAL
+                    : GameSession::PHASE_FAST_MONEY_P2_REVEAL,
+                'current_question_index' => 0,
+            ]);
+
+            return $this->commit($game);
+        });
+    }
+
+    public function judgeFastMoneyAnswer(GameSession $game, ?int $gameAnswerId, int $expectedVersion): GameSession
+    {
+        return DB::transaction(function () use ($game, $gameAnswerId, $expectedVersion): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+
+            if ($game->status !== GameSession::STATUS_IN_PROGRESS || $game->round !== GameSession::ROUND_FAST_MONEY) {
+                throw new DomainException('No Fast Money answer is waiting for judgment.');
+            }
+
+            $playerNumber = match ($game->phase) {
+                GameSession::PHASE_FAST_MONEY_P1_REVEAL => 1,
+                GameSession::PHASE_FAST_MONEY_P2_REVEAL => 2,
+                default => throw new DomainException('No Fast Money answer is waiting for judgment.'),
+            };
+
+            $questions = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->values();
+            $index = $game->current_question_index ?? 0;
+            $question = $questions->get($index);
+
+            if (! $question) {
+                throw new DomainException('There is no Fast Money question to judge.');
+            }
+
+            $submittedAnswer = GameFastMoneyAnswer::query()
+                ->where('game_session_id', $game->id)
+                ->where('game_question_id', $question->id)
+                ->where('player_number', $playerNumber)
+                ->first();
+
+            if (! $submittedAnswer || $submittedAnswer->judged_at !== null) {
+                throw new DomainException('There is no Fast Money answer waiting for judgment.');
+            }
+
+            $matchedAnswer = null;
+            if ($gameAnswerId !== null) {
+                $matchedAnswer = $question->answers->firstWhere('id', $gameAnswerId);
+                if (! $matchedAnswer) {
+                    throw new DomainException('That answer does not belong to the current Fast Money question.');
+                }
+            }
+
+            $playerName = $playerNumber === 1
+                ? ($game->fast_money_player_one_name ?? 'Player 1')
+                : ($game->fast_money_player_two_name ?? 'Player 2');
+
+            $this->captureUndo($game, $playerName.' answer #'.($index + 1));
+
+            $submittedAnswer->fill([
+                'matched_game_answer_id' => $matchedAnswer?->id,
+                'judged_at' => now(),
+            ]);
+            $submittedAnswer->save();
+
+            if ($index < $questions->count() - 1) {
+                $game->current_question_index = $index + 1;
+            } elseif ($playerNumber === 1) {
+                $game->fill([
+                    'phase' => GameSession::PHASE_FAST_MONEY_P2_ANSWERS,
+                    'current_question_index' => 0,
+                ]);
+            } else {
+                $game->fill([
+                    'phase' => GameSession::PHASE_FAST_MONEY_RESULTS,
+                    'status' => GameSession::STATUS_FINISHED,
+                    'completed_at' => now(),
+                ]);
+            }
 
             return $this->commit($game);
         });
@@ -334,7 +554,91 @@ class GameSessionService
                 }
             }
 
+            DB::table('game_fast_money_answers')->where('game_session_id', $game->id)->delete();
+            $fastMoneyAnswers = $state['fast_money_answers'] ?? [];
+            if ($fastMoneyAnswers !== []) {
+                DB::table('game_fast_money_answers')->insert($fastMoneyAnswers);
+            }
+
             $game->undo_state = null;
+
+            return $this->commit($game);
+        });
+    }
+
+    public function setRound(
+        GameSession $game,
+        string $round,
+        int $expectedVersion,
+        ?int $teamId = null,
+    ): GameSession {
+        return DB::transaction(function () use ($game, $round, $expectedVersion, $teamId): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+
+            if (! in_array($round, [GameSession::ROUND_MAIN, GameSession::ROUND_FAST_MONEY], true)) {
+                throw new DomainException('Invalid round.');
+            }
+
+            if ($round !== GameSession::ROUND_FAST_MONEY || $game->round !== GameSession::ROUND_MAIN) {
+                throw new DomainException('Only switching from Main Game to Fast Money is allowed.');
+            }
+
+            if ($game->status !== GameSession::STATUS_IN_PROGRESS || $game->phase !== GameSession::PHASE_QUESTION_OVER) {
+                throw new DomainException('Finish the current question before switching to Fast Money.');
+            }
+
+            $mainQuestions = $game->segmentQuestions(GameSession::ROUND_MAIN);
+            if (($game->current_question_index ?? -1) !== $mainQuestions->count() - 1) {
+                throw new DomainException('Fast Money is only available after the final Main Game question.');
+            }
+
+            if (! $game->hasFastMoney()) {
+                throw new DomainException('This game does not have a Fast Money segment.');
+            }
+
+            if ($game->teams->isEmpty()) {
+                throw new DomainException('This game has no teams.');
+            }
+
+            $topScore = $game->teams->max('score');
+            $topTeams = $game->teams
+                ->filter(fn (GameSessionTeam $team): bool => $team->score === $topScore)
+                ->values();
+
+            if ($topTeams->count() === 1) {
+                $winningTeam = $topTeams->first();
+                if ($teamId !== null && $teamId !== $winningTeam->id) {
+                    throw new DomainException('Only the highest-scoring team can play Fast Money.');
+                }
+            } else {
+                if ($teamId === null) {
+                    throw new DomainException('Choose which tied top team plays Fast Money.');
+                }
+
+                $winningTeam = $topTeams->firstWhere('id', $teamId);
+                if (! $winningTeam) {
+                    throw new DomainException('Choose one of the tied top teams to play Fast Money.');
+                }
+            }
+
+            $this->captureUndo($game, 'Switch to Fast Money');
+
+            $game->fill([
+                'round' => GameSession::ROUND_FAST_MONEY,
+                'current_question_index' => 0,
+                'phase' => GameSession::PHASE_FAST_MONEY_SETUP,
+                'fast_money_team_id' => $winningTeam->id,
+                'fast_money_player_one_name' => null,
+                'fast_money_player_two_name' => null,
+                'controlling_team_id' => null,
+                'steal_team_id' => null,
+                'bank' => 0,
+                'strikes' => 0,
+                'last_award_team_id' => null,
+                'last_award_amount' => 0,
+                'last_award_reason' => null,
+                'completed_at' => null,
+            ]);
 
             return $this->commit($game);
         });
@@ -348,14 +652,14 @@ class GameSessionService
             throw new DomainException('This game changed in another tab. Refresh and try again.');
         }
 
-        $locked->load(['teams.members', 'questions.answers']);
+        $locked->load(['teams.members', 'questions.answers', 'fastMoneyAnswers']);
 
         return $locked;
     }
 
     private function loadGame(GameSession $game): GameSession
     {
-        return $game->fresh(['teams.members', 'questions.answers']);
+        return $game->fresh(['teams.members', 'questions.answers', 'fastMoneyAnswers']);
     }
 
     private function commit(GameSession $game): GameSession
@@ -372,6 +676,7 @@ class GameSessionService
             'undo_label' => $label,
             'game' => [
                 'status' => $game->status,
+                'round' => $game->round,
                 'current_question_index' => $game->current_question_index,
                 'phase' => $game->phase,
                 'controlling_team_id' => $game->controlling_team_id,
@@ -383,6 +688,9 @@ class GameSessionService
                 'last_award_reason' => $game->last_award_reason,
                 'started_at' => $game->started_at?->toIso8601String(),
                 'completed_at' => $game->completed_at?->toIso8601String(),
+                'fast_money_team_id' => $game->fast_money_team_id,
+                'fast_money_player_one_name' => $game->fast_money_player_one_name,
+                'fast_money_player_two_name' => $game->fast_money_player_two_name,
             ],
             'team_scores' => $game->teams
                 ->mapWithKeys(fn (GameSessionTeam $team): array => [$team->id => $team->score])
@@ -393,7 +701,29 @@ class GameSessionService
                     $answer->id => $answer->revealed_at?->toIso8601String(),
                 ])
                 ->all(),
+            'fast_money_answers' => DB::table('game_fast_money_answers')
+                ->where('game_session_id', $game->id)
+                ->orderBy('id')
+                ->get()
+                ->map(fn (object $row): array => (array) $row)
+                ->all(),
         ];
+    }
+
+    private function ensureMainRound(GameSession $game): void
+    {
+        if ($game->round !== GameSession::ROUND_MAIN) {
+            throw new DomainException('That action is only available during Main Game.');
+        }
+    }
+
+    private function ensureFastMoneyPhase(GameSession $game, string $phase, string $message): void
+    {
+        if ($game->status !== GameSession::STATUS_IN_PROGRESS
+            || $game->round !== GameSession::ROUND_FAST_MONEY
+            || $game->phase !== $phase) {
+            throw new DomainException($message);
+        }
     }
 
     private function ensurePlayingPhase(GameSession $game, string $phase, string $message): void
@@ -482,7 +812,9 @@ class GameSessionService
             'last_award_reason' => $reason,
         ]);
 
-        if (($game->current_question_index ?? 0) >= $game->questions->count() - 1) {
+        $isLastQuestion = ($game->current_question_index ?? 0) >= $game->segmentQuestions()->count() - 1;
+
+        if ($isLastQuestion && ! ($game->round === GameSession::ROUND_MAIN && $game->hasFastMoney())) {
             $game->status = GameSession::STATUS_FINISHED;
             $game->completed_at = now();
         }

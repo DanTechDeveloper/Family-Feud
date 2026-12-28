@@ -92,7 +92,11 @@ class DatabaseSeeder extends Seeder
 
         foreach (array_values($questions) as $index => $questionData) {
             $question = Question::query()->firstOrCreate(
-                ['survey_id' => $survey->id, 'text' => $questionData['text']],
+                [
+                    'survey_id' => $survey->id,
+                    'kind' => Question::KIND_MAIN,
+                    'text' => $questionData['text'],
+                ],
                 ['position' => $index + 1],
             );
 
@@ -105,6 +109,8 @@ class DatabaseSeeder extends Seeder
                 }
             }
         }
+
+        $this->call(FastMoneyQuestionSeeder::class);
 
         $firstTeam = Team::query()->firstOrCreate(['name' => 'Team A']);
         $secondTeam = Team::query()->firstOrCreate(['name' => 'Team B']);

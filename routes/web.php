@@ -27,6 +27,8 @@ Route::middleware('auth')->prefix('admin')->name('admin.')->group(function (): v
     Route::resource('teams', TeamController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::resource('questions', QuestionController::class)->except(['show']);
     Route::resource('surveys', SurveyController::class)->only(['index', 'store', 'edit', 'update', 'destroy']);
+    Route::delete('/surveys/{survey}/fast-money', [SurveyController::class, 'destroyFastMoney'])
+        ->name('surveys.fast-money.destroy');
     Route::post('/surveys/{survey}/questions/{question}/move', [SurveyController::class, 'moveQuestion'])
         ->name('surveys.questions.move');
 });

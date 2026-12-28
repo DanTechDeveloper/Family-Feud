@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Host;
 
 use App\Http\Controllers\Controller;
 use App\Models\GameSession;
+use App\Models\Question;
 use App\Models\Survey;
 use App\Models\Team;
 use App\Services\GameSessionService;
@@ -25,7 +26,9 @@ class GameController extends Controller
     public function index(): Response
     {
         $surveys = Survey::query()
-            ->withCount('questions')
+            ->withCount([
+                'questions as questions_count' => fn ($query) => $query->where('kind', Question::KIND_MAIN),
+            ])
             ->orderBy('title')
             ->get()
             ->map(fn (Survey $survey): array => [
@@ -102,7 +105,7 @@ class GameController extends Controller
     public function action(Request $request, GameSession $game): RedirectResponse
     {
         $data = $request->validate([
-            'action' => ['required', 'in:start,play,pass,reveal,assign_team,strike,resolve_steal,next_question,undo'],
+            'action' => ['required', 'in:start,play,pass,reveal,assign_team,strike,resolve_steal,next_question,undo,set_round,setup_fast_money,submit_fast_money_answers,judge_fast_money_answer'],
             'version' => ['required', 'integer', 'min:1'],
         ]);
 
@@ -139,6 +142,22 @@ class GameController extends Controller
                 'resolve_steal' => $this->resolveSteal($request, $game, $version),
                 'next_question' => $this->gameService->nextQuestion($game, $version),
                 'undo' => $this->gameService->undo($game, $version),
+                'set_round' => (function () use ($request, $game, $version) {
+                    $payload = $request->validate([
+                        'round' => ['required', 'in:main,fast_money'],
+                        'team_id' => ['nullable', 'integer'],
+                    ]);
+
+                    return $this->gameService->setRound(
+                        $game,
+                        $payload['round'],
+                        $version,
+                        isset($payload['team_id']) ? (int) $payload['team_id'] : null,
+                    );
+                })(),
+                'setup_fast_money' => $this->setupFastMoney($request, $game, $version),
+                'submit_fast_money_answers' => $this->submitFastMoneyAnswers($request, $game, $version),
+                'judge_fast_money_answer' => $this->judgeFastMoneyAnswer($request, $game, $version),
             };
         } catch (DomainException $exception) {
             throw ValidationException::withMessages(['action' => $exception->getMessage()]);
@@ -158,6 +177,48 @@ class GameController extends Controller
             $game,
             $data['outcome'],
             isset($data['answer_id']) ? (int) $data['answer_id'] : null,
+            $version,
+        );
+    }
+
+    private function setupFastMoney(Request $request, GameSession $game, int $version): void
+    {
+        $data = $request->validate([
+            'player_one_name' => ['required', 'string', 'max:100'],
+            'player_two_name' => ['required', 'string', 'max:100'],
+        ]);
+
+        $this->gameService->setupFastMoney(
+            $game,
+            $data['player_one_name'],
+            $data['player_two_name'],
+            $version,
+        );
+    }
+
+    private function submitFastMoneyAnswers(Request $request, GameSession $game, int $version): void
+    {
+        $data = $request->validate([
+            'answers' => ['required', 'array', 'size:5'],
+            'answers.*' => ['required', 'string', 'max:150'],
+        ]);
+
+        $this->gameService->submitFastMoneyAnswers(
+            $game,
+            array_values($data['answers']),
+            $version,
+        );
+    }
+
+    private function judgeFastMoneyAnswer(Request $request, GameSession $game, int $version): void
+    {
+        $data = $request->validate([
+            'game_answer_id' => ['nullable', 'integer'],
+        ]);
+
+        $this->gameService->judgeFastMoneyAnswer(
+            $game,
+            isset($data['game_answer_id']) ? (int) $data['game_answer_id'] : null,
             $version,
         );
     }

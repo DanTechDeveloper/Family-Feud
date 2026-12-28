@@ -2,6 +2,9 @@
 
 namespace App\Support;
 
+use App\Models\GameAnswer;
+use App\Models\GameFastMoneyAnswer;
+use App\Models\GameQuestion;
 use App\Models\GameSession;
 use App\Models\GameSessionTeam;
 
@@ -12,15 +15,16 @@ class GameProjection
      */
     public function host(GameSession $game): array
     {
-        $game->loadMissing(['teams.members', 'questions.answers']);
+        $game->loadMissing(['teams.members', 'questions.answers', 'fastMoneyAnswers']);
         $question = $game->currentQuestion();
         $base = $this->base($game);
 
         $base['question'] = $question ? [
             'id' => $question->id,
+            'kind' => $question->kind,
             'text' => $question->text,
             'number' => ($game->current_question_index ?? 0) + 1,
-            'total' => $game->questions->count(),
+            'total' => $game->segmentQuestions()->count(),
         ] : null;
 
         $base['answers'] = $question ? $question->answers->values()->map(function ($answer, int $index): array {
@@ -36,6 +40,11 @@ class GameProjection
 
         $base['can_undo'] = $game->undo_state !== null;
         $base['undo_label'] = $game->undo_state['undo_label'] ?? null;
+        $base['has_fast_money'] = $game->hasFastMoney();
+
+        if ($game->round === GameSession::ROUND_FAST_MONEY) {
+            $base['fast_money'] = $this->fastMoney($game, true);
+        }
 
         return $base;
     }
@@ -48,13 +57,14 @@ class GameProjection
      */
     public function audience(GameSession $game): array
     {
-        $game->loadMissing(['teams.members', 'questions.answers']);
+        $game->loadMissing(['teams.members', 'questions.answers', 'fastMoneyAnswers']);
         $question = $game->currentQuestion();
         $base = $this->base($game);
 
         $base['question'] = $question ? [
+            'kind' => $question->kind,
             'number' => ($game->current_question_index ?? 0) + 1,
-            'total' => $game->questions->count(),
+            'total' => $game->segmentQuestions()->count(),
         ] : null;
 
         $base['answers'] = $question ? $question->answers->values()->map(function ($answer, int $index): array {
@@ -70,6 +80,10 @@ class GameProjection
 
             return $slot;
         })->all() : [];
+
+        if ($game->round === GameSession::ROUND_FAST_MONEY) {
+            $base['fast_money'] = $this->fastMoney($game, false);
+        }
 
         return $base;
     }
@@ -101,11 +115,114 @@ class GameProjection
     /**
      * @return array<string, mixed>
      */
+    /**
+     * @return array<string, mixed>
+     */
+    private function fastMoney(GameSession $game, bool $forHost): array
+    {
+        $questions = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->values();
+        $team = $game->fast_money_team_id === null
+            ? null
+            : $game->teams->firstWhere('id', $game->fast_money_team_id);
+        $answersByQuestion = $game->fastMoneyAnswers->groupBy('game_question_id');
+
+        $formatAnswer = function (?GameFastMoneyAnswer $answer, GameQuestion $question) use ($forHost): ?array {
+            if (! $answer) {
+                return null;
+            }
+
+            $judged = $answer->judged_at !== null;
+            $matched = $judged && $answer->matched_game_answer_id !== null
+                ? $question->answers->firstWhere('id', $answer->matched_game_answer_id)
+                : null;
+
+            return [
+                'text' => $forHost || $judged ? $answer->text : null,
+                'judged' => $judged,
+                'no_match' => $judged && $matched === null,
+                'matched_answer' => $matched ? [
+                    'index' => $matched->position - 1,
+                    'text' => $matched->text,
+                    'points' => $matched->points,
+                    'top_answer' => $matched->position === 1,
+                ] : null,
+                'points' => $matched?->points ?? 0,
+            ];
+        };
+
+        $questionList = [];
+        $playerOneTotal = 0;
+        $playerTwoTotal = 0;
+
+        $hidePlayerOneFromAudience = ! $forHost && $game->phase === GameSession::PHASE_FAST_MONEY_P2_ANSWERS;
+
+        foreach ($questions as $index => $question) {
+            $rows = $answersByQuestion->get($question->id, collect());
+            $playerOne = $formatAnswer($rows->firstWhere('player_number', 1), $question);
+            $playerTwo = $formatAnswer($rows->firstWhere('player_number', 2), $question);
+
+            $playerOneTotal += $playerOne['points'] ?? 0;
+            $playerTwoTotal += $playerTwo['points'] ?? 0;
+
+            if ($hidePlayerOneFromAudience && $playerOne !== null) {
+                $playerOne = [
+                    'text' => null,
+                    'judged' => false,
+                    'no_match' => false,
+                    'matched_answer' => null,
+                    'points' => 0,
+                ];
+            }
+
+            $item = [
+                'number' => $index + 1,
+                'player_one' => $playerOne,
+                'player_two' => $playerTwo,
+            ];
+
+            if ($forHost) {
+                $item['id'] = $question->id;
+                $item['text'] = $question->text;
+                $item['answers'] = $question->answers->values()->map(fn (GameAnswer $answer, int $answerIndex): array => [
+                    'id' => $answer->id,
+                    'index' => $answerIndex,
+                    'text' => $answer->text,
+                    'points' => $answer->points,
+                    'top_answer' => $answerIndex === 0,
+                ])->all();
+            }
+
+            $questionList[] = $item;
+        }
+
+        $payload = [
+            'team_id' => $game->fast_money_team_id,
+            'team_name' => $team?->name,
+            'player_one_name' => $game->fast_money_player_one_name,
+            'player_two_name' => $game->fast_money_player_two_name,
+            'questions' => $questionList,
+            'player_one_total' => $playerOneTotal,
+            'player_two_total' => $playerTwoTotal,
+            'combined_total' => $playerOneTotal + $playerTwoTotal,
+        ];
+
+        if ($forHost) {
+            $payload['team_members'] = $team?->members->pluck('name')->all() ?? [];
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     private function base(GameSession $game): array
     {
         $winnerTeamIds = [];
 
-        if ($game->status === GameSession::STATUS_FINISHED && $game->teams->isNotEmpty()) {
+        if ($game->status === GameSession::STATUS_FINISHED
+            && $game->round === GameSession::ROUND_MAIN
+            && $game->teams->isNotEmpty()) {
             $topScore = $game->teams->max('score');
             $winnerTeamIds = $game->teams
                 ->filter(fn (GameSessionTeam $team): bool => $team->score === $topScore)
@@ -118,6 +235,7 @@ class GameProjection
             'id' => $game->id,
             'title' => $game->survey_title,
             'status' => $game->status,
+            'round' => $game->round,
             'version' => $game->version,
             'phase' => $game->phase,
             'current_question_index' => $game->current_question_index,

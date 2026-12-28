@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['game_session_id', 'text', 'position'])]
+#[Fillable(['game_session_id', 'kind', 'text', 'position'])]
 class GameQuestion extends Model
 {
     /** @use HasFactory<GameQuestionFactory> */

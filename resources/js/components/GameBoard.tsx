@@ -4,7 +4,13 @@ import type {
     HostAnswer,
     HostGame,
 } from '../types'
-import { canRevealAnswers, phaseLabel, teamName } from '../lib/game'
+import {
+    boardAction,
+    canRevealAnswers,
+    phaseLabel,
+    teamName,
+    topScoringTeams,
+} from '../lib/game'
 
 const HIDDEN_BAR_WIDTHS = ['30%', '22%', '34%', '18%', '26%', '24%']
 
@@ -28,6 +34,7 @@ type GameBoardProps = {
     onConfirmStealFailed?: () => void
     onCancelStealFailed?: () => void
     onNextQuestion?: () => void
+    onSwitchToFastMoney?: (teamId?: number) => void
     canUndo?: boolean
     undoLabel?: string | null
     onUndo?: () => void
@@ -54,15 +61,22 @@ export function GameBoard({
     onConfirmStealFailed,
     onCancelStealFailed,
     onNextQuestion,
+    onSwitchToFastMoney,
     canUndo = false,
     undoLabel = null,
     onUndo,
     busy = false,
 }: GameBoardProps) {
     const question = game.question
-    if (!question) return null
+    if (!question || game.round === 'fast_money') return null
 
     const showDetails = variant === 'host'
+    const nextAction =
+        variant === 'host' && 'has_fast_money' in game
+            ? boardAction(game)
+            : null
+    const fastMoneyTeams =
+        nextAction === 'switch_to_fast_money' ? topScoringTeams(game.teams) : []
     const questionText = 'text' in question ? question.text : null
     const stealName =
         game.steal_team_id === null
@@ -239,9 +253,7 @@ export function GameBoard({
                                         Steal failed
                                     </button>
                                 ))}
-                            {variant === 'host' &&
-                                game.status === 'in_progress' &&
-                                game.phase === 'question_over' &&
+                            {nextAction === 'next_question' &&
                                 onNextQuestion && (
                                     <button
                                         type="button"
@@ -252,6 +264,42 @@ export function GameBoard({
                                         Next question
                                     </button>
                                 )}
+                            {nextAction === 'switch_to_fast_money' &&
+                                onSwitchToFastMoney &&
+                                (fastMoneyTeams.length > 1 ? (
+                                    <div
+                                        className="flex flex-wrap items-center gap-1.5"
+                                        role="group"
+                                        aria-label="Choose tied Fast Money team"
+                                    >
+                                        <span className="text-xs font-bold text-board-ink">
+                                            Tied at {fastMoneyTeams[0].score} —
+                                            who plays Fast Money?
+                                        </span>
+                                        {fastMoneyTeams.map((team) => (
+                                            <button
+                                                key={team.id}
+                                                type="button"
+                                                className="btn btn-primary px-3 py-2 text-[0.72rem]"
+                                                disabled={busy}
+                                                onClick={() =>
+                                                    onSwitchToFastMoney(team.id)
+                                                }
+                                            >
+                                                {team.name}
+                                            </button>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        className="btn btn-primary px-3 py-2 text-[0.72rem]"
+                                        disabled={busy}
+                                        onClick={() => onSwitchToFastMoney()}
+                                    >
+                                        Switch to Fast Money
+                                    </button>
+                                ))}
                             {variant === 'host' && canUndo && onUndo && (
                                 <button
                                     type="button"
@@ -290,11 +338,7 @@ export function GameBoard({
                         )}
 
                     <ol
-                        className={`mt-4 sm:mt-5 ${
-                            variant === 'host'
-                                ? 'grid grid-cols-1 items-start gap-2 sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-3'
-                                : 'space-y-2 sm:space-y-2.5'
-                        }`}
+                        className="mt-4 sm:mt-5 grid grid-cols-2 items-start gap-2"
                         aria-label="Answer board"
                     >
                         {game.answers.map((answer) => {

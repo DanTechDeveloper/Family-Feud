@@ -179,6 +179,7 @@ class AdminManagementTest extends TestCase
             ->assertRedirect(route('admin.surveys.index'));
         $survey = Survey::query()->firstOrFail();
         $this->assertSame('School Survey', $survey->title);
+        $this->assertSame(0, $survey->fastMoneyQuestions()->count());
 
         $this->actingAs($user)
             ->post('/admin/surveys', ['title' => ''])
@@ -187,52 +188,79 @@ class AdminManagementTest extends TestCase
         $firstQuestion = $this->addQuestion($survey, 'First question?');
         $secondQuestion = $this->addQuestion($survey, 'Second question?');
 
+        $fmAnswers = [
+            ['text' => 'Red', 'points' => 30],
+            ['text' => 'Blue', 'points' => 20],
+            ['text' => 'Green', 'points' => 15],
+            ['text' => 'Yellow', 'points' => 10],
+            ['text' => 'Black', 'points' => 8],
+        ];
+        $this->actingAs($user)
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'kind' => 'fast_money',
+                'text' => 'Name a color.',
+                'answers' => $fmAnswers,
+            ])
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+        $this->assertSame(1, $survey->fastMoneyQuestions()->count());
+        $this->assertSame([1], $survey->fastMoneyQuestions()->pluck('position')->all());
+        $this->assertSame(5, $survey->fastMoneyQuestions()->firstOrFail()->answers()->count());
+
         $this->actingAs($user)
             ->get('/admin/surveys')
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Admin/SurveysIndex')
                 ->has('surveys', 1)
                 ->where('surveys.0.title', 'School Survey')
-                ->where('surveys.0.questions_count', 2));
+                ->where('surveys.0.main_questions_count', 2)
+                ->where('surveys.0.fast_money_questions_count', 1));
 
         $this->actingAs($user)
             ->get("/admin/surveys/{$survey->id}/edit")
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+
+        $this->actingAs($user)
+            ->get(route('admin.questions.index', ['survey' => $survey->id]))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Admin/SurveysEdit')
+                ->component('Admin/QuestionsIndex')
                 ->where('survey.id', $survey->id)
                 ->where('survey.title', 'School Survey')
-                ->has('survey.questions', 2)
-                ->where('survey.questions.0.id', $firstQuestion->id)
-                ->where('survey.questions.0.text', 'First question?')
-                ->has('survey.questions.0.answers', 6)
-                ->where('survey.questions.1.id', $secondQuestion->id));
+                ->has('survey.main_questions', 2)
+                ->where('survey.main_questions.0.id', $firstQuestion->id)
+                ->where('survey.main_questions.0.text', 'First question?')
+                ->has('survey.main_questions.0.answers', 6)
+                ->where('survey.main_questions.1.id', $secondQuestion->id)
+                ->has('survey.fast_money_questions', 1)
+                ->where('survey.fast_money_questions.0.kind', 'fast_money')
+                ->where('survey.fast_money_questions.0.text', 'Name a color.'));
 
         $this->actingAs($user)
             ->put("/admin/surveys/{$survey->id}", ['title' => 'Updated Survey'])
-            ->assertRedirect(route('admin.surveys.edit', $survey));
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
         $this->assertSame('Updated Survey', $survey->fresh()->title);
 
         $this->actingAs($user)
-            ->from(route('admin.surveys.edit', $survey))
+            ->from(route('admin.questions.index', ['survey' => $survey->id]))
             ->put("/admin/surveys/{$survey->id}", ['title' => ''])
             ->assertSessionHasErrors('title');
 
-        $editUrl = route('admin.surveys.edit', $survey);
+        $editUrl = route('admin.questions.index', ['survey' => $survey->id]);
         $this->actingAs($user)
             ->from($editUrl)
             ->post(route('admin.surveys.questions.move', [$survey, $secondQuestion]), ['direction' => 'up'])
             ->assertRedirect($editUrl);
 
-        $questions = $survey->fresh()->questions;
+        $questions = $survey->fresh()->mainQuestions;
         $this->assertSame([$secondQuestion->id, $firstQuestion->id], $questions->pluck('id')->all());
         $this->assertSame([1, 2], $questions->pluck('position')->all());
 
         $this->actingAs($user)
             ->post(route('admin.surveys.questions.move', [$survey, $secondQuestion]), ['direction' => 'up'])
             ->assertRedirect($editUrl);
-        $this->assertSame([$secondQuestion->id, $firstQuestion->id], $survey->fresh()->questions->pluck('id')->all());
-        $this->assertSame([1, 2], $survey->fresh()->questions->pluck('position')->all());
+        $this->assertSame([$secondQuestion->id, $firstQuestion->id], $survey->fresh()->mainQuestions->pluck('id')->all());
+        $this->assertSame([1, 2], $survey->fresh()->mainQuestions->pluck('position')->all());
 
         $this->actingAs($user)
             ->from($editUrl)
@@ -273,6 +301,84 @@ class AdminManagementTest extends TestCase
         $this->assertSame(6, $game->questions->first()->answers->count());
     }
 
+    public function test_fast_money_questions_can_be_created_up_to_five_and_removed_without_affecting_snapshots(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->post('/admin/surveys', ['title' => 'Optional FM Survey'])
+            ->assertRedirect(route('admin.surveys.index'));
+        $survey = Survey::query()->firstOrFail();
+        $this->assertSame(0, $survey->fastMoneyQuestions()->count());
+
+        $this->actingAs($user)
+            ->get(route('admin.questions.index', ['survey' => $survey->id]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/QuestionsIndex')
+                ->has('survey.fast_money_questions', 0));
+        $this->assertSame(0, $survey->fastMoneyQuestions()->count());
+
+        $fmAnswers = fn (): array => array_map(
+            fn (int $position): array => ['text' => "FM Answer {$position}", 'points' => 10],
+            range(1, 5),
+        );
+
+        for ($position = 1; $position <= 5; $position++) {
+            $this->actingAs($user)
+                ->post('/admin/questions', [
+                    'survey_id' => $survey->id,
+                    'kind' => 'fast_money',
+                    'text' => "Fast Money Question {$position}",
+                    'answers' => $fmAnswers(),
+                ])
+                ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+        }
+
+        $this->assertSame(5, $survey->fastMoneyQuestions()->count());
+        $this->assertSame(range(1, 5), $survey->fastMoneyQuestions()->pluck('position')->all());
+        $this->assertSame(25, $survey->fastMoneyQuestions()->withCount('answers')->get()->sum('answers_count'));
+
+        $this->actingAs($user)
+            ->get(route('admin.questions.index', ['survey' => $survey->id]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/QuestionsIndex')
+                ->has('survey.fast_money_questions', 5));
+
+        $this->actingAs($user)
+            ->from('/admin/questions/create?survey='.$survey->id.'&kind=fast_money')
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'kind' => 'fast_money',
+                'text' => 'One Fast Money question too many?',
+                'answers' => $fmAnswers(),
+            ])
+            ->assertSessionHasErrors('kind');
+        $this->assertSame(5, $survey->fastMoneyQuestions()->count());
+
+        $otherSurvey = Survey::factory()->create(['title' => 'Other FM Survey']);
+        $this->addFastMoneySegment($otherSurvey);
+        $gameSurvey = Survey::factory()->create(['title' => 'Snapshot FM Survey']);
+        $this->addQuestion($gameSurvey);
+        $this->addFastMoneySegment($gameSurvey);
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = app(GameSessionService::class)->create($gameSurvey->fresh(['questions.answers']), $firstTeam, $secondTeam);
+        $this->assertCount(5, $game->questions->where('kind', Question::KIND_FAST_MONEY));
+
+        $this->actingAs($user)
+            ->delete(route('admin.surveys.fast-money.destroy', $gameSurvey))
+            ->assertRedirect(route('admin.questions.index', ['survey' => $gameSurvey->id]));
+        $this->assertSame(0, $gameSurvey->fastMoneyQuestions()->count());
+        $this->assertSame(5, $otherSurvey->fastMoneyQuestions()->count());
+        $this->assertCount(5, $game->fresh(['questions'])->questions->where('kind', Question::KIND_FAST_MONEY));
+
+        $this->actingAs($user)
+            ->delete(route('admin.surveys.fast-money.destroy', $survey))
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+        $this->assertSame(0, $survey->fastMoneyQuestions()->count());
+    }
+
     public function test_question_crud_enforces_six_answers_totaling_100_and_keeps_live_snapshots(): void
     {
         $user = User::factory()->create();
@@ -284,7 +390,9 @@ class AdminManagementTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Admin/QuestionsIndex')
-                ->where('questions', []));
+                ->has('surveys', 2)
+                ->where('survey.title', 'Other Survey')
+                ->has('survey.main_questions', 0));
 
         $this->actingAs($user)
             ->get('/admin/questions/create')
@@ -292,6 +400,17 @@ class AdminManagementTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Admin/QuestionForm')
                 ->where('question', null)
+                ->where('initialSurveyId', null)
+                ->where('initialKind', 'main')
+                ->has('surveys', 2));
+
+        $this->actingAs($user)
+            ->get('/admin/questions/create?survey='.$survey->id.'&kind=fast_money')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/QuestionForm')
+                ->where('initialSurveyId', $survey->id)
+                ->where('initialKind', 'fast_money')
                 ->has('surveys', 2));
 
         $validAnswers = [
@@ -362,7 +481,7 @@ class AdminManagementTest extends TestCase
                 'text' => ' Name something people bring to school. ',
                 'answers' => $validAnswers,
             ])
-            ->assertRedirect(route('admin.questions.index'));
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
 
         $question = Question::query()->with('answers')->firstOrFail();
         $this->assertSame($survey->id, $question->survey_id);
@@ -382,13 +501,13 @@ class AdminManagementTest extends TestCase
         $this->assertSame([1, 2, 3, 4, 5, 6], $question->answers->pluck('position')->all());
 
         $this->actingAs($user)
-            ->get('/admin/questions')
+            ->get(route('admin.questions.index', ['survey' => $survey->id]))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Admin/QuestionsIndex')
-                ->has('questions', 1)
-                ->where('questions.0.text', 'Name something people bring to school.')
-                ->where('questions.0.survey.title', 'School Survey')
-                ->has('questions.0.answers', 6));
+                ->where('survey.title', 'School Survey')
+                ->has('survey.main_questions', 1)
+                ->where('survey.main_questions.0.text', 'Name something people bring to school.')
+                ->has('survey.main_questions.0.answers', 6));
 
         [$firstTeam, $secondTeam] = $this->createTwoTeams();
         $game = app(GameSessionService::class)->create($survey->fresh(['questions.answers']), $firstTeam, $secondTeam);
@@ -400,6 +519,7 @@ class AdminManagementTest extends TestCase
                 ->component('Admin/QuestionForm')
                 ->where('question.id', $question->id)
                 ->where('question.survey_id', $survey->id)
+                ->where('question.kind', 'main')
                 ->has('question.answers', 6)
                 ->where('question.answers.0.text', 'School Bag'));
 
@@ -418,7 +538,7 @@ class AdminManagementTest extends TestCase
                 'text' => 'Edited question?',
                 'answers' => $updatedAnswers,
             ])
-            ->assertRedirect(route('admin.questions.index'));
+            ->assertRedirect(route('admin.questions.index', ['survey' => $otherSurvey->id]));
 
         $question = $question->fresh(['answers']);
         $this->assertSame($otherSurvey->id, $question->survey_id);
@@ -444,11 +564,105 @@ class AdminManagementTest extends TestCase
 
         $this->actingAs($user)
             ->delete("/admin/questions/{$question->id}")
-            ->assertRedirect(route('admin.questions.index'));
+            ->assertRedirect(route('admin.questions.index', ['survey' => $otherSurvey->id]));
 
         $this->assertDatabaseMissing('questions', ['id' => $question->id]);
         $this->assertDatabaseMissing('answers', ['question_id' => $question->id]);
         $this->assertSame(1, GameSession::query()->count());
         $this->assertSame(6, $game->fresh()->questions->first()->answers->count());
+    }
+
+    public function test_fast_money_questions_require_exactly_five_answers_and_cannot_be_deleted_moved_or_reassigned(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->post('/admin/surveys', ['title' => 'Survey With FM'])
+            ->assertRedirect(route('admin.surveys.index'));
+
+        $survey = Survey::query()->firstOrFail();
+        $otherSurvey = Survey::factory()->create(['title' => 'Other Survey']);
+
+        $answersFor = fn (int $count): array => $count === 0 ? [] : array_map(
+            fn (int $position): array => ['text' => "FM Answer {$position}", 'points' => 10],
+            range(1, $count),
+        );
+        $fiveAnswers = $answersFor(5);
+
+        $this->actingAs($user)
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'kind' => 'fast_money',
+                'text' => 'Name a color.',
+                'answers' => $fiveAnswers,
+            ])
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+        $fastMoneyQuestion = $survey->fastMoneyQuestions()->firstOrFail();
+        $editUrl = "/admin/questions/{$fastMoneyQuestion->id}/edit";
+
+        foreach ([0, 4, 6, 11] as $invalidCount) {
+            $this->actingAs($user)
+                ->from($editUrl)
+                ->put("/admin/questions/{$fastMoneyQuestion->id}", [
+                    'survey_id' => $survey->id,
+                    'text' => 'Fast Money Question 1',
+                    'answers' => $answersFor($invalidCount),
+                ])
+                ->assertSessionHasErrors('answers');
+        }
+
+        $this->actingAs($user)
+            ->put("/admin/questions/{$fastMoneyQuestion->id}", [
+                'survey_id' => $survey->id,
+                'text' => 'Name a color.',
+                'answers' => $fiveAnswers,
+            ])
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+
+        $fastMoneyQuestion = $fastMoneyQuestion->fresh(['answers']);
+        $this->assertSame('fast_money', $fastMoneyQuestion->kind);
+        $this->assertSame('Name a color.', $fastMoneyQuestion->text);
+        $this->assertCount(5, $fastMoneyQuestion->answers);
+        $this->assertSame([1, 2, 3, 4, 5], $fastMoneyQuestion->answers->pluck('position')->all());
+
+        $this->actingAs($user)
+            ->from($editUrl)
+            ->put("/admin/questions/{$fastMoneyQuestion->id}", [
+                'survey_id' => $otherSurvey->id,
+                'text' => 'Should not move',
+                'answers' => $fiveAnswers,
+            ])
+            ->assertSessionHasErrors('survey_id');
+        $this->assertSame($survey->id, $fastMoneyQuestion->fresh()->survey_id);
+
+        $this->actingAs($user)
+            ->from(route('admin.questions.index', ['survey' => $survey->id]))
+            ->post(route('admin.surveys.questions.move', [$survey, $fastMoneyQuestion]), ['direction' => 'up'])
+            ->assertSessionHasErrors('direction');
+
+        $this->actingAs($user)
+            ->delete("/admin/questions/{$fastMoneyQuestion->id}")
+            ->assertSessionHasErrors('question');
+        $this->assertDatabaseHas('questions', ['id' => $fastMoneyQuestion->id]);
+
+        $mainAnswers = [
+            ['text' => 'One', 'points' => 30],
+            ['text' => 'Two', 'points' => 25],
+            ['text' => 'Three', 'points' => 20],
+            ['text' => 'Four', 'points' => 15],
+            ['text' => 'Five', 'points' => 10],
+            ['text' => 'Six', 'points' => 0],
+        ];
+
+        $this->actingAs($user)
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'text' => 'New main question?',
+                'answers' => $mainAnswers,
+            ])
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+
+        $this->assertSame(1, $survey->mainQuestions()->count());
+        $this->assertSame(1, $survey->fastMoneyQuestions()->count());
     }
 }
