@@ -117,6 +117,7 @@ export interface FastMoneyState<TQuestion> {
     player_one_total: number
     player_two_total: number
     combined_total: number
+    p2_strike_counts: number[]
 }
 
 export interface FastMoneyHostState extends FastMoneyState<FastMoneyHostQuestion> {

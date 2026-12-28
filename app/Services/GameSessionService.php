@@ -454,6 +454,40 @@ class GameSessionService
                 'current_question_index' => 0,
             ]);
 
+            if ($isPlayerTwo) {
+                $game->fast_money_p2_strikes = null;
+            }
+
+            return $this->commit($game);
+        });
+    }
+
+    public function strikeFastMoneyAnswer(GameSession $game, int $questionIndex, int $expectedVersion): GameSession
+    {
+        return DB::transaction(function () use ($game, $questionIndex, $expectedVersion): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+            $this->ensureFastMoneyPhase(
+                $game,
+                GameSession::PHASE_FAST_MONEY_P2_ANSWERS,
+                'Fast Money strikes are only available while Player 2 is answering.',
+            );
+
+            $questionCount = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->count();
+            if ($questionCount !== Survey::FAST_MONEY_QUESTION_COUNT) {
+                throw new DomainException('This Fast Money segment is incomplete.');
+            }
+
+            if ($questionIndex < 0 || $questionIndex >= $questionCount) {
+                throw new DomainException('That Fast Money question does not exist.');
+            }
+
+            $playerTwoName = $game->fast_money_player_two_name ?? 'Player 2';
+            $this->captureUndo($game, 'Strike '.$playerTwoName.' Q'.($questionIndex + 1));
+
+            $counts = $this->fastMoneyP2StrikeCounts($game, $questionCount);
+            $counts[$questionIndex]++;
+            $game->fast_money_p2_strikes = $counts;
+
             return $this->commit($game);
         });
     }
@@ -513,10 +547,48 @@ class GameSessionService
 
             if ($index < $questions->count() - 1) {
                 $game->current_question_index = $index + 1;
-            } elseif ($playerNumber === 1) {
+            }
+
+            return $this->commit($game);
+        });
+    }
+
+    public function continueFastMoney(GameSession $game, int $expectedVersion): GameSession
+    {
+        return DB::transaction(function () use ($game, $expectedVersion): GameSession {
+            $game = $this->lockGame($game, $expectedVersion);
+
+            if ($game->status !== GameSession::STATUS_IN_PROGRESS || $game->round !== GameSession::ROUND_FAST_MONEY) {
+                throw new DomainException('Fast Money is not waiting to continue.');
+            }
+
+            $playerNumber = match ($game->phase) {
+                GameSession::PHASE_FAST_MONEY_P1_REVEAL => 1,
+                GameSession::PHASE_FAST_MONEY_P2_REVEAL => 2,
+                default => throw new DomainException('Fast Money is not waiting to continue.'),
+            };
+
+            $questions = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->values();
+            if ($questions->isEmpty() || (int) $game->current_question_index !== $questions->count() - 1) {
+                throw new DomainException('Judge all Fast Money answers before continuing.');
+            }
+
+            $judgedCount = GameFastMoneyAnswer::query()
+                ->where('game_session_id', $game->id)
+                ->where('player_number', $playerNumber)
+                ->whereIn('game_question_id', $questions->pluck('id')->all())
+                ->whereNotNull('judged_at')
+                ->count();
+
+            if ($judgedCount !== $questions->count()) {
+                throw new DomainException('Judge all Fast Money answers before continuing.');
+            }
+
+            if ($playerNumber === 1) {
                 $game->fill([
                     'phase' => GameSession::PHASE_FAST_MONEY_P2_ANSWERS,
                     'current_question_index' => 0,
+                    'fast_money_p2_strikes' => array_fill(0, $questions->count(), 0),
                 ]);
             } else {
                 $game->fill([
@@ -541,6 +613,10 @@ class GameSessionService
             }
 
             $game->fill($state['game']);
+
+            if (! array_key_exists('fast_money_p2_strikes', $state['game'])) {
+                $game->fast_money_p2_strikes = null;
+            }
 
             foreach ($game->teams as $team) {
                 $team->score = (int) $state['team_scores'][$team->id];
@@ -630,6 +706,7 @@ class GameSessionService
                 'fast_money_team_id' => $winningTeam->id,
                 'fast_money_player_one_name' => null,
                 'fast_money_player_two_name' => null,
+                'fast_money_p2_strikes' => null,
                 'controlling_team_id' => null,
                 'steal_team_id' => null,
                 'bank' => 0,
@@ -691,6 +768,7 @@ class GameSessionService
                 'fast_money_team_id' => $game->fast_money_team_id,
                 'fast_money_player_one_name' => $game->fast_money_player_one_name,
                 'fast_money_player_two_name' => $game->fast_money_player_two_name,
+                'fast_money_p2_strikes' => $game->fast_money_p2_strikes,
             ],
             'team_scores' => $game->teams
                 ->mapWithKeys(fn (GameSessionTeam $team): array => [$team->id => $team->score])
@@ -708,6 +786,18 @@ class GameSessionService
                 ->map(fn (object $row): array => (array) $row)
                 ->all(),
         ];
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function fastMoneyP2StrikeCounts(GameSession $game, int $questionCount): array
+    {
+        $counts = is_array($game->fast_money_p2_strikes) ? $game->fast_money_p2_strikes : [];
+        $counts = array_slice(array_values($counts), 0, $questionCount);
+        $counts = array_map(fn ($count): int => max(0, (int) $count), $counts);
+
+        return array_pad($counts, $questionCount, 0);
     }
 
     private function ensureMainRound(GameSession $game): void

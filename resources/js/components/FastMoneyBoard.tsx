@@ -17,6 +17,8 @@ type FastMoneyBoardProps = {
     onSetup?: (playerOneName: string, playerTwoName: string) => void
     onSubmitAnswers?: (answers: string[]) => void
     onJudge?: (gameAnswerId: number | null) => void
+    onContinue?: () => void
+    onStrike?: (questionIndex: number) => void
     canUndo?: boolean
     undoLabel?: string | null
     onUndo?: () => void
@@ -29,6 +31,8 @@ export function FastMoneyBoard({
     onSetup,
     onSubmitAnswers,
     onJudge,
+    onContinue,
+    onStrike,
     canUndo = false,
     undoLabel = null,
     onUndo,
@@ -71,21 +75,34 @@ export function FastMoneyBoard({
     const judgingPlayer = isP1Reveal ? 1 : isP2Reveal ? 2 : null
     const judgingIndex =
         judgingPlayer !== null ? (game.current_question_index ?? 0) : null
+    const judgingQuestion =
+        judgingIndex !== null ? fastMoney.questions[judgingIndex] : undefined
     const judgingHostQuestion =
-        isHost && judgingIndex !== null
-            ? (fastMoney.questions[judgingIndex] as
-                  FastMoneyHostQuestion | undefined)
+        isHost && judgingQuestion
+            ? (judgingQuestion as FastMoneyHostQuestion)
             : undefined
 
     const p1Name = fastMoney.player_one_name ?? 'Player 1'
     const p2Name = fastMoney.player_two_name ?? 'Player 2'
     const enteringPlayerName = isP2Answers ? p2Name : p1Name
     const judgingName = judgingPlayer === 1 ? p1Name : p2Name
-    const judgingAnswer = judgingHostQuestion
+    const judgingAnswer = judgingQuestion
         ? judgingPlayer === 1
-            ? judgingHostQuestion.player_one
-            : judgingHostQuestion.player_two
+            ? judgingQuestion.player_one
+            : judgingQuestion.player_two
         : null
+    const judgingComplete =
+        isRevealPhase &&
+        judgingPlayer !== null &&
+        fastMoney.questions.length > 0 &&
+        judgingIndex === fastMoney.questions.length - 1 &&
+        fastMoney.questions.every(
+            (question) =>
+                (judgingPlayer === 1
+                    ? question.player_one
+                    : question.player_two
+                )?.judged === true,
+        )
     const pendingKeyAnswer =
         pendingJudge !== undefined && pendingJudge !== null
             ? judgingHostQuestion?.answers.find(
@@ -253,6 +270,8 @@ export function FastMoneyBoard({
                                 {fastMoney.questions.map((question, index) => {
                                     const hostQuestion =
                                         question as FastMoneyHostQuestion
+                                    const strikeCount =
+                                        fastMoney.p2_strike_counts[index] ?? 0
                                     return (
                                         <div
                                             key={question.number}
@@ -273,31 +292,72 @@ export function FastMoneyBoard({
                                                         {hostQuestion.text}
                                                     </label>
                                                     {isP2Answers && (
-                                                        <p className="mt-0.5 truncate text-[0.68rem] font-semibold text-board-ink/65">
-                                                            {p1Name}:{' '}
-                                                            {hostQuestion
-                                                                .player_one
-                                                                ?.text ?? '—'}
+                                                        <p className="mt-1 rounded-lg border border-board-glow/20 bg-board-deep/35 px-2 py-1 text-[0.68rem] font-semibold leading-snug text-board-ink/75">
+                                                            <span className="uppercase tracking-[0.08em] text-board-ink/55">
+                                                                {p1Name}{' '}
+                                                                answered:
+                                                            </span>{' '}
+                                                            <span className="break-words text-board-ink">
+                                                                {hostQuestion
+                                                                    .player_one
+                                                                    ?.text ??
+                                                                    '—'}
+                                                            </span>
                                                         </p>
                                                     )}
-                                                    <input
-                                                        id={`fm_answer_${index}`}
-                                                        className="text-field mt-1.5 min-h-10 text-sm"
-                                                        value={
-                                                            answers[index] ?? ''
-                                                        }
-                                                        onChange={(event) =>
-                                                            setAnswerAt(
-                                                                index,
-                                                                event.target
-                                                                    .value,
-                                                            )
-                                                        }
-                                                        required
-                                                        maxLength={150}
-                                                        disabled={busy}
-                                                        placeholder={`What ${enteringPlayerName} said`}
-                                                    />
+                                                    <div className="mt-1.5 flex items-start gap-1.5">
+                                                        <input
+                                                            id={`fm_answer_${index}`}
+                                                            className="text-field min-h-10 min-w-0 flex-1 text-sm"
+                                                            value={
+                                                                answers[
+                                                                    index
+                                                                ] ?? ''
+                                                            }
+                                                            onChange={(event) =>
+                                                                setAnswerAt(
+                                                                    index,
+                                                                    event.target
+                                                                        .value,
+                                                                )
+                                                            }
+                                                            required
+                                                            maxLength={150}
+                                                            disabled={busy}
+                                                            placeholder={`What ${enteringPlayerName} said`}
+                                                        />
+                                                        {isP2Answers && (
+                                                            <>
+                                                                {strikeCount >
+                                                                    0 && (
+                                                                    <span
+                                                                        key={
+                                                                            strikeCount
+                                                                        }
+                                                                        className="strike-slot strike-slot-filled h-10 w-10 shrink-0"
+                                                                        aria-hidden="true"
+                                                                    >
+                                                                        ✕
+                                                                    </span>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-danger min-h-10 shrink-0 px-2.5 text-xs"
+                                                                    disabled={
+                                                                        busy
+                                                                    }
+                                                                    onClick={() =>
+                                                                        onStrike?.(
+                                                                            index,
+                                                                        )
+                                                                    }
+                                                                    aria-label={`Show strike for ${enteringPlayerName}, question ${question.number}`}
+                                                                >
+                                                                    Strike
+                                                                </button>
+                                                            </>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </div>
                                         </div>
@@ -353,7 +413,23 @@ export function FastMoneyBoard({
                         </div>
                     )}
 
+                    {isHost && judgingComplete && onContinue && (
+                        <div className="mt-3 flex justify-end">
+                            <button
+                                type="button"
+                                className="btn btn-primary px-4 py-2 text-sm"
+                                disabled={busy}
+                                onClick={onContinue}
+                            >
+                                {judgingPlayer === 1
+                                    ? 'Continue to Player 2'
+                                    : 'View Fast Money results'}
+                            </button>
+                        </div>
+                    )}
+
                     {isHost &&
+                        !judgingComplete &&
                         judgingPlayer !== null &&
                         judgingHostQuestion &&
                         onJudge && (
@@ -476,7 +552,7 @@ function PlayerSlot({
     questionNumber: number
     answer: FastMoneyPlayerAnswer | null
 }) {
-    if (!answer || !answer.judged || answer.text === null) {
+    if (!answer || answer.text === null) {
         return (
             <div className="tile tile-hidden" data-tile="hidden">
                 <span className="tile-dashes" aria-hidden="true">
@@ -496,6 +572,28 @@ function PlayerSlot({
                 <span className="sr-only">
                     {name}, question {questionNumber}: hidden
                 </span>
+            </div>
+        )
+    }
+
+    if (!answer.judged) {
+        return (
+            <div className="min-w-0">
+                <div className="tile tile-unscored" data-tile="pending">
+                    <span className="min-w-0 flex-1 break-words text-[0.82rem] font-extrabold leading-tight text-board-ink sm:text-[0.95rem]">
+                        {answer.text}
+                    </span>
+                    <span
+                        className="tile-points tile-points-hidden"
+                        aria-hidden="true"
+                    >
+                        ?
+                    </span>
+                    <span className="sr-only">
+                        {name}, question {questionNumber}: submitted, score
+                        pending
+                    </span>
+                </div>
             </div>
         )
     }

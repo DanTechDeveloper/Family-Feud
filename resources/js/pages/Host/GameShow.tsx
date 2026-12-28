@@ -17,6 +17,7 @@ type ActionPayload = {
     player_two_name?: string
     answers?: string[]
     game_answer_id?: number | null
+    question_index?: number
 }
 
 export default function GameShow({
@@ -146,7 +147,7 @@ export default function GameShow({
             ) : game.round === 'fast_money' ? (
                 <div className="mt-5">
                     <FastMoneyBoard
-                        key={game.version}
+                        key={`fast-money-${game.phase ?? 'none'}`}
                         game={game}
                         variant="host"
                         busy={busy}
@@ -167,6 +168,17 @@ export default function GameShow({
                             runAction({
                                 action: 'judge_fast_money_answer',
                                 game_answer_id: gameAnswerId,
+                            })
+                        }
+                        onContinue={() =>
+                            runAction({
+                                action: 'continue_fast_money',
+                            })
+                        }
+                        onStrike={(questionIndex) =>
+                            runAction({
+                                action: 'strike_fast_money_answer',
+                                question_index: questionIndex,
                             })
                         }
                         canUndo={game.can_undo}

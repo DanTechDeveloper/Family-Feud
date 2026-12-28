@@ -50,8 +50,10 @@ class GameProjection
     }
 
     /**
-     * Audience props never contain unrevealed answer text or points, host controls,
-     * frequency rankings, or survey response data.
+     * Audience props never contain unrevealed survey key-answer text or points,
+     * host controls, frequency rankings, or survey response data. Submitted Fast
+     * Money player answers are shown by text before judgment, but their points
+     * stay hidden until judged.
      *
      * @return array<string, mixed>
      */
@@ -126,7 +128,7 @@ class GameProjection
             : $game->teams->firstWhere('id', $game->fast_money_team_id);
         $answersByQuestion = $game->fastMoneyAnswers->groupBy('game_question_id');
 
-        $formatAnswer = function (?GameFastMoneyAnswer $answer, GameQuestion $question) use ($forHost): ?array {
+        $formatAnswer = function (?GameFastMoneyAnswer $answer, GameQuestion $question): ?array {
             if (! $answer) {
                 return null;
             }
@@ -137,7 +139,7 @@ class GameProjection
                 : null;
 
             return [
-                'text' => $forHost || $judged ? $answer->text : null,
+                'text' => $answer->text,
                 'judged' => $judged,
                 'no_match' => $judged && $matched === null,
                 'matched_answer' => $matched ? [
@@ -155,6 +157,14 @@ class GameProjection
         $playerTwoTotal = 0;
 
         $hidePlayerOneFromAudience = ! $forHost && $game->phase === GameSession::PHASE_FAST_MONEY_P2_ANSWERS;
+        $p2StrikeCounts = array_fill(0, $questions->count(), 0);
+
+        if ($game->phase === GameSession::PHASE_FAST_MONEY_P2_ANSWERS) {
+            $storedStrikeCounts = is_array($game->fast_money_p2_strikes) ? $game->fast_money_p2_strikes : [];
+            foreach ($p2StrikeCounts as $index => $zero) {
+                $p2StrikeCounts[$index] = max(0, (int) ($storedStrikeCounts[$index] ?? 0));
+            }
+        }
 
         foreach ($questions as $index => $question) {
             $rows = $answersByQuestion->get($question->id, collect());
@@ -204,6 +214,7 @@ class GameProjection
             'player_one_total' => $playerOneTotal,
             'player_two_total' => $playerTwoTotal,
             'combined_total' => $playerOneTotal + $playerTwoTotal,
+            'p2_strike_counts' => $p2StrikeCounts,
         ];
 
         if ($forHost) {

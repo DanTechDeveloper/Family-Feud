@@ -19,6 +19,12 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
     const [snapshot, setSnapshot] = useState(game)
     const latestVersion = useRef(game.version)
     const lastStrikeCount = useRef(game.strikes)
+    const lastFastMoneyStrikeTotal = useRef(
+        (game.fast_money?.p2_strike_counts ?? []).reduce(
+            (total, count) => total + count,
+            0,
+        ),
+    )
     const lastPhase = useRef(game.phase)
     const lastControllingTeamId = useRef(game.controlling_team_id)
     const lastRound = useRef(game.round)
@@ -40,6 +46,17 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
             game.round === 'main' &&
             lastRound.current === 'main' &&
             game.strikes > lastStrikeCount.current
+        ) {
+            setStrikeFlash((value) => value + 1)
+        }
+        const fastMoneyStrikeTotal = (
+            game.fast_money?.p2_strike_counts ?? []
+        ).reduce((total, count) => total + count, 0)
+        if (
+            game.round === 'fast_money' &&
+            game.phase === 'fast_money_p2_answers' &&
+            lastPhase.current === 'fast_money_p2_answers' &&
+            fastMoneyStrikeTotal > lastFastMoneyStrikeTotal.current
         ) {
             setStrikeFlash((value) => value + 1)
         }
@@ -81,6 +98,7 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
             })
         }
         lastStrikeCount.current = game.strikes
+        lastFastMoneyStrikeTotal.current = fastMoneyStrikeTotal
         lastPhase.current = game.phase
         lastControllingTeamId.current = game.controlling_team_id
         lastRound.current = game.round

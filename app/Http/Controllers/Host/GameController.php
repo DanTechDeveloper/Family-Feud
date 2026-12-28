@@ -105,7 +105,7 @@ class GameController extends Controller
     public function action(Request $request, GameSession $game): RedirectResponse
     {
         $data = $request->validate([
-            'action' => ['required', 'in:start,play,pass,reveal,assign_team,strike,resolve_steal,next_question,undo,set_round,setup_fast_money,submit_fast_money_answers,judge_fast_money_answer'],
+            'action' => ['required', 'in:start,play,pass,reveal,assign_team,strike,resolve_steal,next_question,undo,set_round,setup_fast_money,submit_fast_money_answers,strike_fast_money_answer,judge_fast_money_answer,continue_fast_money'],
             'version' => ['required', 'integer', 'min:1'],
         ]);
 
@@ -157,7 +157,9 @@ class GameController extends Controller
                 })(),
                 'setup_fast_money' => $this->setupFastMoney($request, $game, $version),
                 'submit_fast_money_answers' => $this->submitFastMoneyAnswers($request, $game, $version),
+                'strike_fast_money_answer' => $this->strikeFastMoneyAnswer($request, $game, $version),
                 'judge_fast_money_answer' => $this->judgeFastMoneyAnswer($request, $game, $version),
+                'continue_fast_money' => $this->gameService->continueFastMoney($game, $version),
             };
         } catch (DomainException $exception) {
             throw ValidationException::withMessages(['action' => $exception->getMessage()]);
@@ -206,6 +208,19 @@ class GameController extends Controller
         $this->gameService->submitFastMoneyAnswers(
             $game,
             array_values($data['answers']),
+            $version,
+        );
+    }
+
+    private function strikeFastMoneyAnswer(Request $request, GameSession $game, int $version): void
+    {
+        $data = $request->validate([
+            'question_index' => ['required', 'integer', 'min:0', 'max:4'],
+        ]);
+
+        $this->gameService->strikeFastMoneyAnswer(
+            $game,
+            (int) $data['question_index'],
             $version,
         );
     }

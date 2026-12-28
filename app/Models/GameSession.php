@@ -31,6 +31,7 @@ use Illuminate\Support\Collection;
     'fast_money_team_id',
     'fast_money_player_one_name',
     'fast_money_player_two_name',
+    'fast_money_p2_strikes',
 ])]
 class GameSession extends Model
 {
@@ -85,6 +86,7 @@ class GameSession extends Model
             'last_award_amount' => 'integer',
             'version' => 'integer',
             'fast_money_team_id' => 'integer',
+            'fast_money_p2_strikes' => 'array',
             'undo_state' => 'array',
             'started_at' => 'datetime',
             'completed_at' => 'datetime',

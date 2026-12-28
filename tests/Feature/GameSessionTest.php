@@ -1106,16 +1106,24 @@ class GameSessionTest extends TestCase
         $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $game->phase);
         $this->assertSame(0, $game->current_question_index);
         $this->assertSame(5, $game->fastMoneyAnswers()->where('player_number', 1)->count());
+        $this->assertDomainError(
+            fn () => $this->service->continueFastMoney($game, $game->version),
+            'Judge all Fast Money answers before continuing',
+        );
         $hostFastMoney = $this->projection->host($game)['fast_money'];
         $this->assertSame('Apple', $hostFastMoney['questions'][0]['player_one']['text']);
         $this->assertFalse($hostFastMoney['questions'][0]['player_one']['judged']);
         $this->assertSame(0, $hostFastMoney['player_one_total']);
         $audienceFastMoney = $this->projection->audience($game)['fast_money'];
-        $this->assertNull($audienceFastMoney['questions'][0]['player_one']['text']);
+        $this->assertSame('Apple', $audienceFastMoney['questions'][0]['player_one']['text']);
         $this->assertFalse($audienceFastMoney['questions'][0]['player_one']['judged']);
         $this->assertNull($audienceFastMoney['questions'][0]['player_one']['matched_answer']);
+        $this->assertSame(0, $audienceFastMoney['questions'][0]['player_one']['points']);
         $audienceJson = json_encode($this->projection->audience($game), JSON_THROW_ON_ERROR);
-        foreach (['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'] as $forbidden) {
+        foreach (['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'] as $visible) {
+            $this->assertStringContainsString($visible, $audienceJson);
+        }
+        foreach (['Fast Money Question 1', 'Fast Money 1 Answer 1', 'Fast Money 1 Answer 5'] as $forbidden) {
             $this->assertStringNotContainsString($forbidden, $audienceJson);
         }
 
@@ -1139,9 +1147,10 @@ class GameSessionTest extends TestCase
             'Fast Money 1 Answer 1',
             $audience['fast_money']['questions'][0]['player_one']['matched_answer']['text'],
         );
+        $this->assertSame('Banana', $audience['fast_money']['questions'][1]['player_one']['text']);
+        $this->assertFalse($audience['fast_money']['questions'][1]['player_one']['judged']);
         $audienceJson = json_encode($audience, JSON_THROW_ON_ERROR);
         $this->assertStringNotContainsString('Fast Money 1 Answer 2', $audienceJson);
-        $this->assertStringNotContainsString('Banana', $audienceJson);
 
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[1]->answers[2]->id, $game->version);
         $hostFastMoney = $this->projection->host($game)['fast_money'];
@@ -1154,10 +1163,37 @@ class GameSessionTest extends TestCase
         $this->assertSame(0, $hostFastMoney['questions'][2]['player_one']['points']);
 
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[3]->answers[1]->id, $game->version);
+        $this->assertDomainError(
+            fn () => $this->service->continueFastMoney($game, $game->version),
+            'Judge all Fast Money answers before continuing',
+        );
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[4]->id, $game->version);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $game->phase);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(4, $game->current_question_index);
+        $hostFastMoney = $this->projection->host($game)['fast_money'];
+        $this->assertTrue($hostFastMoney['questions'][4]['player_one']['judged']);
+        $this->assertSame(8, $hostFastMoney['questions'][4]['player_one']['points']);
+        $this->assertSame(73, $hostFastMoney['player_one_total']);
+        $audiencePaused = $this->projection->audience($game);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $audiencePaused['phase']);
+        $this->assertSame('Elderberry', $audiencePaused['fast_money']['questions'][4]['player_one']['text']);
+        $this->assertTrue($audiencePaused['fast_money']['questions'][4]['player_one']['judged']);
+        $this->assertSame(8, $audiencePaused['fast_money']['questions'][4]['player_one']['points']);
+        $this->assertSame(73, $audiencePaused['fast_money']['player_one_total']);
+
+        $this->assertDomainError(
+            fn () => $this->service->continueFastMoney($game, $game->version - 1),
+            'changed in another tab',
+        );
+        $game = $this->service->continueFastMoney($game, $game->version);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
         $this->assertSame(0, $game->current_question_index);
-        $this->assertSame(73, $this->projection->host($game)['fast_money']['player_one_total']);
+        $this->assertSame([0, 0, 0, 0, 0], $game->fast_money_p2_strikes);
+        $this->assertDomainError(
+            fn () => $this->service->continueFastMoney($game, $game->version),
+            'Fast Money is not waiting to continue',
+        );
 
         $versionBeforeDuplicate = $game->version;
         $undoBeforeDuplicate = $this->projection->host($game)['undo_label'];
@@ -1193,9 +1229,15 @@ class GameSessionTest extends TestCase
         $this->assertSame(10, $game->fastMoneyAnswers()->count());
         $audienceAfterP2Submit = $this->projection->audience($game);
         $this->assertSame('Apple', $audienceAfterP2Submit['fast_money']['questions'][0]['player_one']['text']);
-        $this->assertNull($audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['text']);
+        $this->assertSame('Fig', $audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['text']);
+        $this->assertFalse($audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['judged']);
+        $this->assertNull($audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['matched_answer']);
+        $this->assertSame(0, $audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['points']);
         $audienceJson = json_encode($audienceAfterP2Submit, JSON_THROW_ON_ERROR);
-        foreach (['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'] as $forbidden) {
+        foreach (['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'] as $visible) {
+            $this->assertStringContainsString($visible, $audienceJson);
+        }
+        foreach (['Fast Money Question 1', 'Fast Money 1 Answer 2'] as $forbidden) {
             $this->assertStringNotContainsString($forbidden, $audienceJson);
         }
 
@@ -1205,6 +1247,23 @@ class GameSessionTest extends TestCase
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[3]->answers[2]->id, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[0]->id, $game->version);
 
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
+        $this->assertNull($game->completed_at);
+        $this->assertSame(4, $game->current_question_index);
+        $hostFastMoney = $this->projection->host($game)['fast_money'];
+        $this->assertTrue($hostFastMoney['questions'][4]['player_two']['judged']);
+        $this->assertSame(30, $hostFastMoney['questions'][4]['player_two']['points']);
+        $this->assertSame(75, $hostFastMoney['player_two_total']);
+        $this->assertSame(148, $hostFastMoney['combined_total']);
+        $audiencePaused = $this->projection->audience($game);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $audiencePaused['phase']);
+        $this->assertSame('Jam', $audiencePaused['fast_money']['questions'][4]['player_two']['text']);
+        $this->assertTrue($audiencePaused['fast_money']['questions'][4]['player_two']['judged']);
+        $this->assertSame(30, $audiencePaused['fast_money']['questions'][4]['player_two']['points']);
+        $this->assertSame(148, $audiencePaused['fast_money']['combined_total']);
+
+        $game = $this->service->continueFastMoney($game, $game->version);
         $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
         $this->assertNotNull($game->completed_at);
@@ -1233,6 +1292,64 @@ class GameSessionTest extends TestCase
             fn () => $this->service->judgeFastMoneyAnswer($game, null, $game->version),
             'No Fast Money answer is waiting for judgment',
         );
+    }
+
+    public function test_fast_money_holds_final_no_match_verdict_for_both_players_before_continue(): void
+    {
+        $game = $this->fastMoneyGame();
+        $game = $this->service->setupFastMoney($game, 'Juan', 'Maria', $game->version);
+        $game = $this->service->submitFastMoneyAnswers(
+            $game,
+            ['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'],
+            $game->version,
+        );
+        $questions = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->values();
+
+        foreach ([0, 1, 2, 3] as $index) {
+            $game = $this->service->judgeFastMoneyAnswer($game, $questions[$index]->answers[0]->id, $game->version);
+        }
+        $game = $this->service->judgeFastMoneyAnswer($game, null, $game->version);
+
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $game->phase);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(4, $game->current_question_index);
+        $hostFastMoney = $this->projection->host($game)['fast_money'];
+        $this->assertTrue($hostFastMoney['questions'][4]['player_one']['judged']);
+        $this->assertTrue($hostFastMoney['questions'][4]['player_one']['no_match']);
+        $this->assertSame(0, $hostFastMoney['questions'][4]['player_one']['points']);
+        $audiencePaused = $this->projection->audience($game);
+        $this->assertSame('Elderberry', $audiencePaused['fast_money']['questions'][4]['player_one']['text']);
+        $this->assertTrue($audiencePaused['fast_money']['questions'][4]['player_one']['no_match']);
+        $this->assertSame(0, $audiencePaused['fast_money']['questions'][4]['player_one']['points']);
+
+        $game = $this->service->continueFastMoney($game, $game->version);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
+        $game = $this->service->submitFastMoneyAnswers(
+            $game,
+            ['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'],
+            $game->version,
+        );
+
+        foreach ([0, 1, 2, 3] as $index) {
+            $game = $this->service->judgeFastMoneyAnswer($game, $questions[$index]->answers[0]->id, $game->version);
+        }
+        $game = $this->service->judgeFastMoneyAnswer($game, null, $game->version);
+
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertNull($game->completed_at);
+        $hostFastMoney = $this->projection->host($game)['fast_money'];
+        $this->assertTrue($hostFastMoney['questions'][4]['player_two']['judged']);
+        $this->assertTrue($hostFastMoney['questions'][4]['player_two']['no_match']);
+        $this->assertSame(0, $hostFastMoney['questions'][4]['player_two']['points']);
+        $audiencePaused = $this->projection->audience($game);
+        $this->assertSame('Jam', $audiencePaused['fast_money']['questions'][4]['player_two']['text']);
+        $this->assertTrue($audiencePaused['fast_money']['questions'][4]['player_two']['no_match']);
+        $this->assertSame(0, $audiencePaused['fast_money']['questions'][4]['player_two']['points']);
+
+        $game = $this->service->continueFastMoney($game, $game->version);
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
     }
 
     public function test_fast_money_undo_restores_each_step_and_returns_to_main_game(): void
@@ -1287,6 +1404,21 @@ class GameSessionTest extends TestCase
         $game = $this->service->judgeFastMoneyAnswer($game, null, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[3]->answers[1]->id, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[4]->id, $game->version);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $game->phase);
+
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $game->phase);
+        $this->assertSame(4, $game->current_question_index);
+        $this->assertNull(
+            $game->fastMoneyAnswers()
+                ->where('game_question_id', $questions[4]->id)
+                ->where('player_number', 1)
+                ->firstOrFail()
+                ->judged_at,
+        );
+
+        $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[4]->id, $game->version);
+        $game = $this->service->continueFastMoney($game, $game->version);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
 
         $game = $this->service->undo($game, $game->version);
@@ -1299,7 +1431,10 @@ class GameSessionTest extends TestCase
                 ->firstOrFail()
                 ->judged_at,
         );
+
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[4]->id, $game->version);
+        $game = $this->service->continueFastMoney($game, $game->version);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
 
         $game = $this->service->submitFastMoneyAnswers(
             $game,
@@ -1320,7 +1455,12 @@ class GameSessionTest extends TestCase
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[2]->answers[1]->id, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[3]->answers[2]->id, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[0]->id, $game->version);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
+
+        $game = $this->service->continueFastMoney($game, $game->version);
         $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
 
         $finishedTotal = $this->projection->host($game)['fast_money']['combined_total'];
         $game = $this->service->undo($game, $game->version);
@@ -1335,6 +1475,84 @@ class GameSessionTest extends TestCase
                 ->where('player_number', 2)
                 ->firstOrFail()
                 ->judged_at,
+        );
+    }
+
+    public function test_fast_money_p2_strikes_are_counted_scoped_and_undoable(): void
+    {
+        $game = $this->fastMoneyGame();
+        $game = $this->service->setupFastMoney($game, 'Juan', 'Maria', $game->version);
+
+        $this->assertDomainError(
+            fn () => $this->service->strikeFastMoneyAnswer($game, 0, $game->version),
+            'only available while Player 2 is answering',
+        );
+
+        $game = $this->service->submitFastMoneyAnswers(
+            $game,
+            ['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'],
+            $game->version,
+        );
+        $questions = $game->segmentQuestions(GameSession::ROUND_FAST_MONEY)->values();
+        foreach ($questions as $question) {
+            $game = $this->service->judgeFastMoneyAnswer($game, $question->answers[0]->id, $game->version);
+        }
+
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_REVEAL, $game->phase);
+        $game = $this->service->continueFastMoney($game, $game->version);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
+        $this->assertSame([0, 0, 0, 0, 0], $game->fast_money_p2_strikes);
+        $this->assertSame([0, 0, 0, 0, 0], $this->projection->host($game)['fast_money']['p2_strike_counts']);
+
+        $this->assertDomainError(
+            fn () => $this->service->strikeFastMoneyAnswer($game, 0, $game->version - 1),
+            'changed in another tab',
+        );
+        $this->assertDomainError(
+            fn () => $this->service->strikeFastMoneyAnswer($game, 5, $game->version),
+            'does not exist',
+        );
+        $this->assertDomainError(
+            fn () => $this->service->strikeFastMoneyAnswer($game, -1, $game->version),
+            'does not exist',
+        );
+
+        $versionBeforeStrike = $game->version;
+        $game = $this->service->strikeFastMoneyAnswer($game, 2, $game->version);
+        $this->assertSame($versionBeforeStrike + 1, $game->version);
+        $this->assertSame([0, 0, 1, 0, 0], $game->fast_money_p2_strikes);
+        $this->assertSame('Strike Maria Q3', $this->projection->host($game)['undo_label']);
+
+        $game = $this->service->strikeFastMoneyAnswer($game, 2, $game->version);
+        $this->assertSame([0, 0, 2, 0, 0], $game->fast_money_p2_strikes);
+
+        $hostFastMoney = $this->projection->host($game)['fast_money'];
+        $this->assertSame([0, 0, 2, 0, 0], $hostFastMoney['p2_strike_counts']);
+        $this->assertSame('Apple', $hostFastMoney['questions'][0]['player_one']['text']);
+        $audience = $this->projection->audience($game);
+        $this->assertSame([0, 0, 2, 0, 0], $audience['fast_money']['p2_strike_counts']);
+        $this->assertNull($audience['fast_money']['questions'][0]['player_one']['text']);
+        $audienceJson = json_encode($audience, JSON_THROW_ON_ERROR);
+        foreach (['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'] as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $audienceJson);
+        }
+
+        $game = $this->service->undo($game, $game->version);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_ANSWERS, $game->phase);
+        $this->assertSame([0, 0, 1, 0, 0], $game->fast_money_p2_strikes);
+        $this->assertSame([0, 0, 1, 0, 0], $this->projection->host($game)['fast_money']['p2_strike_counts']);
+
+        $game = $this->service->submitFastMoneyAnswers(
+            $game,
+            ['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'],
+            $game->version,
+        );
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
+        $this->assertNull($game->fast_money_p2_strikes);
+        $this->assertSame([0, 0, 0, 0, 0], $this->projection->host($game)['fast_money']['p2_strike_counts']);
+        $this->assertDomainError(
+            fn () => $this->service->strikeFastMoneyAnswer($game, 0, $game->version),
+            'only available while Player 2 is answering',
         );
     }
 
