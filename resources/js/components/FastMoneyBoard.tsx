@@ -297,7 +297,7 @@ export function FastMoneyBoard({
                                                                 {p1Name}{' '}
                                                                 answered:
                                                             </span>{' '}
-                                                            <span className="break-words text-board-ink">
+                                                            <span className="break-words uppercase text-board-ink">
                                                                 {hostQuestion
                                                                     .player_one
                                                                     ?.text ??
@@ -442,7 +442,7 @@ export function FastMoneyBoard({
                                         Judge {judgingName} · Q
                                         {judgingHostQuestion.number}
                                     </p>
-                                    <p className="text-sm font-extrabold text-board-ink">
+                                    <p className="text-sm font-extrabold uppercase text-board-ink">
                                         {judgingAnswer?.text ?? '—'}
                                     </p>
                                 </div>
@@ -452,7 +452,7 @@ export function FastMoneyBoard({
                                 {pendingJudge !== undefined ? (
                                     <div className="mt-2 rounded-xl border border-accent/45 bg-board-deep/70 p-2">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <p className="text-xs font-bold leading-snug text-board-ink">
+                                            <p className="text-xs font-bold uppercase leading-snug text-board-ink">
                                                 Reveal {judgingName} Q
                                                 {judgingHostQuestion.number}
                                                 {pendingLabel
@@ -506,7 +506,7 @@ export function FastMoneyBoard({
                                                         )
                                                     }
                                                 >
-                                                    <span className="min-w-0 break-words">
+                                                    <span className="min-w-0 break-words uppercase">
                                                         {answer.text}
                                                     </span>
                                                     <span className="flex flex-none items-center gap-1.5 text-[0.62rem]">
@@ -580,7 +580,7 @@ function PlayerSlot({
         return (
             <div className="min-w-0">
                 <div className="tile tile-unscored" data-tile="pending">
-                    <span className="min-w-0 flex-1 break-words text-[0.82rem] font-extrabold leading-tight text-board-ink sm:text-[0.95rem]">
+                    <span className="min-w-0 flex-1 break-words text-[0.82rem] font-extrabold uppercase leading-tight text-board-ink sm:text-[0.95rem]">
                         {answer.text}
                     </span>
                     <span
@@ -601,7 +601,7 @@ function PlayerSlot({
     return (
         <div className="min-w-0">
             <div className="tile tile-revealed">
-                <span className="min-w-0 flex-1 break-words text-[0.82rem] font-extrabold leading-tight text-board-ink sm:text-[0.95rem]">
+                <span className="min-w-0 flex-1 break-words text-[0.82rem] font-extrabold uppercase leading-tight text-board-ink sm:text-[0.95rem]">
                     {answer.text}
                 </span>
                 <span className="tile-points tile-points-revealed">

@@ -237,6 +237,19 @@ class QuestionController extends Controller
             ]);
         }
 
+        $previousPoints = null;
+        foreach ($answers as $answer) {
+            $points = (int) $answer['points'];
+
+            if ($previousPoints !== null && $points > $previousPoints) {
+                throw ValidationException::withMessages([
+                    'answers' => 'Order answers from highest points to lowest points.',
+                ]);
+            }
+
+            $previousPoints = $points;
+        }
+
         $data['survey_id'] = (int) $data['survey_id'];
         $data['answers'] = array_map(fn (array $answer): array => [
             'text' => trim($answer['text']),

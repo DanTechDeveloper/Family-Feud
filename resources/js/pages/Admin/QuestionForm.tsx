@@ -163,8 +163,8 @@ export default function QuestionForm({
                     </h1>
                     <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-muted">
                         {kind === 'main'
-                            ? 'Enter exactly six answers. Points must add up to 100.'
-                            : 'Enter exactly five answers for Fast Money. No point total required.'}
+                            ? 'Enter exactly six answers from highest points to lowest. Points must add up to 100. Ties are allowed.'
+                            : 'Enter exactly five answers from highest points to lowest. No point total required. Ties are allowed.'}
                     </p>
                 </div>
                 <Link href={hubHref} className="btn btn-ghost">

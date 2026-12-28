@@ -580,7 +580,7 @@ function AnswerTile({
                         <span className="tile-index" aria-hidden="true">
                             {index + 1}
                         </span>
-                        <span className="min-w-0 flex-1 break-words text-left text-[0.98rem] font-extrabold leading-tight text-accent-soft sm:text-[1.2rem]">
+                        <span className="min-w-0 flex-1 break-words text-left text-[0.98rem] font-extrabold uppercase leading-tight text-accent-soft sm:text-[1.2rem]">
                             {details.text}
                         </span>
                         <span className="tile-points tile-points-key">
@@ -610,7 +610,7 @@ function AnswerTile({
                         <span className="tile-index" aria-hidden="true">
                             {index + 1}
                         </span>
-                        <span className="min-w-0 flex-1 break-words text-left text-[0.98rem] font-extrabold leading-tight text-accent-soft sm:text-[1.2rem]">
+                        <span className="min-w-0 flex-1 break-words text-left text-[0.98rem] font-extrabold uppercase leading-tight text-accent-soft sm:text-[1.2rem]">
                             {details.text}
                         </span>
                         <span className="tile-points tile-points-key">
@@ -635,7 +635,7 @@ function AnswerTile({
                     {index + 1}
                 </span>
                 <span
-                    className={`min-w-0 flex-1 break-words text-[0.98rem] font-extrabold leading-tight sm:text-[1.2rem] ${
+                    className={`min-w-0 flex-1 break-words text-[0.98rem] font-extrabold uppercase leading-tight sm:text-[1.2rem] ${
                         canSteal ? 'text-accent-soft' : 'text-[#d6e4ff]'
                     }`}
                 >
@@ -665,7 +665,7 @@ function AnswerTile({
             <span className="tile-index" aria-hidden="true">
                 {index + 1}
             </span>
-            <span className="min-w-0 flex-1 break-words text-[0.98rem] font-extrabold leading-tight text-board-ink sm:text-[1.2rem]">
+            <span className="min-w-0 flex-1 break-words text-[0.98rem] font-extrabold uppercase leading-tight text-board-ink sm:text-[1.2rem]">
                 {answer.text}
             </span>
             <span className="tile-points tile-points-revealed">

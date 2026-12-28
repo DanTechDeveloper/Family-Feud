@@ -572,6 +572,118 @@ class AdminManagementTest extends TestCase
         $this->assertSame(6, $game->fresh()->questions->first()->answers->count());
     }
 
+    public function test_question_answers_must_be_ordered_from_highest_to_lowest_points(): void
+    {
+        $user = User::factory()->create();
+        $survey = Survey::factory()->create(['title' => 'Order Survey']);
+
+        $unsortedMain = [
+            ['text' => 'Dog', 'points' => 5],
+            ['text' => 'Cat', 'points' => 30],
+            ['text' => 'Bird', 'points' => 25],
+            ['text' => 'Fish', 'points' => 20],
+            ['text' => 'Hamster', 'points' => 15],
+            ['text' => 'Turtle', 'points' => 5],
+        ];
+
+        $this->actingAs($user)
+            ->from('/admin/questions/create')
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'text' => 'Name a pet.',
+                'answers' => $unsortedMain,
+            ])
+            ->assertSessionHasErrors('answers');
+        $this->assertSame(0, Question::query()->count());
+
+        $orderedMain = [
+            ['text' => 'Dog', 'points' => 30],
+            ['text' => 'Cat', 'points' => 25],
+            ['text' => 'Bird', 'points' => 20],
+            ['text' => 'Fish', 'points' => 15],
+            ['text' => 'Hamster', 'points' => 5],
+            ['text' => 'Turtle', 'points' => 5],
+        ];
+
+        $this->actingAs($user)
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'text' => 'Name a pet.',
+                'answers' => $orderedMain,
+            ])
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+
+        $mainQuestion = $survey->mainQuestions()->firstOrFail();
+        $this->assertSame([30, 25, 20, 15, 5, 5], $mainQuestion->answers()->pluck('points')->all());
+
+        $unsortedMainEdit = $orderedMain;
+        $unsortedMainEdit[0]['points'] = 25;
+        $unsortedMainEdit[1]['points'] = 30;
+
+        $this->actingAs($user)
+            ->from("/admin/questions/{$mainQuestion->id}/edit")
+            ->put("/admin/questions/{$mainQuestion->id}", [
+                'survey_id' => $survey->id,
+                'text' => 'Should fail.',
+                'answers' => $unsortedMainEdit,
+            ])
+            ->assertSessionHasErrors('answers');
+        $this->assertSame('Name a pet.', $mainQuestion->fresh()->text);
+
+        $unsortedFastMoney = [
+            ['text' => 'Red', 'points' => 5],
+            ['text' => 'Blue', 'points' => 30],
+            ['text' => 'Green', 'points' => 20],
+            ['text' => 'Yellow', 'points' => 10],
+            ['text' => 'Black', 'points' => 5],
+        ];
+
+        $this->actingAs($user)
+            ->from('/admin/questions/create?kind=fast_money')
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'kind' => 'fast_money',
+                'text' => 'Name a color.',
+                'answers' => $unsortedFastMoney,
+            ])
+            ->assertSessionHasErrors('answers');
+        $this->assertSame(0, $survey->fastMoneyQuestions()->count());
+
+        $orderedFastMoney = [
+            ['text' => 'Red', 'points' => 30],
+            ['text' => 'Blue', 'points' => 20],
+            ['text' => 'Green', 'points' => 15],
+            ['text' => 'Yellow', 'points' => 10],
+            ['text' => 'Black', 'points' => 10],
+        ];
+
+        $this->actingAs($user)
+            ->post('/admin/questions', [
+                'survey_id' => $survey->id,
+                'kind' => 'fast_money',
+                'text' => 'Name a color.',
+                'answers' => $orderedFastMoney,
+            ])
+            ->assertRedirect(route('admin.questions.index', ['survey' => $survey->id]));
+
+        $fastMoneyQuestion = $survey->fastMoneyQuestions()->firstOrFail();
+        $this->assertSame([30, 20, 15, 10, 10], $fastMoneyQuestion->answers()->pluck('points')->all());
+
+        $unsortedFastMoneyEdit = $orderedFastMoney;
+        $unsortedFastMoneyEdit[0]['points'] = 20;
+        $unsortedFastMoneyEdit[1]['points'] = 30;
+
+        $this->actingAs($user)
+            ->from("/admin/questions/{$fastMoneyQuestion->id}/edit")
+            ->put("/admin/questions/{$fastMoneyQuestion->id}", [
+                'survey_id' => $survey->id,
+                'text' => 'Should fail.',
+                'answers' => $unsortedFastMoneyEdit,
+            ])
+            ->assertSessionHasErrors('answers');
+        $this->assertSame('Name a color.', $fastMoneyQuestion->fresh()->text);
+    }
+
     public function test_fast_money_questions_require_exactly_five_answers_and_cannot_be_deleted_moved_or_reassigned(): void
     {
         $user = User::factory()->create();
