@@ -313,6 +313,12 @@
         color: var(--color-accent-soft);
     }
 
+    .chip-winner {
+        border-color: rgba(70, 226, 166, 0.55);
+        background: rgba(70, 226, 166, 0.14);
+        color: #b9ffe5;
+    }
+
     .chip-live {
         border-color: rgba(70, 226, 166, 0.4);
         background: rgba(70, 226, 166, 0.1);
@@ -764,6 +770,30 @@
             var(--color-accent),
             transparent
         );
+        opacity: 1;
+    }
+
+    .score-card-winner {
+        border-color: rgba(70, 226, 166, 0.72);
+        box-shadow:
+            0 24px 50px -28px rgba(70, 226, 166, 0.35),
+            0 0 0 1px rgba(70, 226, 166, 0.25),
+            inset 0 1px 0 rgba(255, 255, 255, 0.12);
+        background:
+            radial-gradient(
+                110% 120% at 100% 0%,
+                rgba(70, 226, 166, 0.14),
+                transparent 55%
+            ),
+            linear-gradient(
+                155deg,
+                rgba(28, 56, 72, 0.92),
+                rgba(16, 28, 52, 0.95)
+            );
+    }
+
+    .score-card-winner::after {
+        background: linear-gradient(90deg, transparent, #46e2a6, transparent);
         opacity: 1;
     }
 

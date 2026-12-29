@@ -43,14 +43,16 @@ export function FastMoneyBoard({
         ? hostGame?.fast_money
         : (game as AudienceGame).fast_money
 
+    const teamMembers = hostGame?.fast_money?.team_members ?? []
+    const canPickMembers = teamMembers.length >= 2
     const [playerOneName, setPlayerOneName] = useState(
         hostGame?.fast_money?.player_one_name ??
-            hostGame?.fast_money?.team_members?.[0] ??
+            teamMembers[0] ??
             '',
     )
     const [playerTwoName, setPlayerTwoName] = useState(
         hostGame?.fast_money?.player_two_name ??
-            hostGame?.fast_money?.team_members?.[1] ??
+            teamMembers[1] ??
             '',
     )
     const [answers, setAnswers] = useState<string[]>(() =>
@@ -121,7 +123,10 @@ export function FastMoneyBoard({
     function submitSetup(event: FormEvent) {
         event.preventDefault()
         if (busy) return
-        onSetup?.(playerOneName.trim(), playerTwoName.trim())
+        const one = playerOneName.trim()
+        const two = playerTwoName.trim()
+        if (!one || !two || one === two) return
+        onSetup?.(one, two)
     }
 
     function submitAnswers(event: FormEvent) {
@@ -177,14 +182,7 @@ export function FastMoneyBoard({
                         <h2 className="board-question text-[1.2rem] uppercase sm:text-[1.5rem]">
                             {fastMoney.team_name ?? 'Fast Money'}
                         </h2>
-                        {(fastMoney.player_one_name ||
-                            fastMoney.player_two_name) && (
-                            <div className="flex flex-wrap items-center gap-1.5 text-[0.68rem] font-extrabold uppercase tracking-[0.12em] text-board-ink/80">
-                                <span>{p1Name}</span>
-                                <span className="text-board-glow/60">then</span>
-                                <span>{p2Name}</span>
-                            </div>
-                        )}
+        
                     </div>
 
                     {isSetup &&
@@ -201,20 +199,51 @@ export function FastMoneyBoard({
                                         >
                                             Player 1 (first)
                                         </label>
-                                        <input
-                                            id="fm_player_one"
-                                            className="text-field"
-                                            value={playerOneName}
-                                            onChange={(event) =>
-                                                setPlayerOneName(
-                                                    event.target.value,
-                                                )
-                                            }
-                                            required
-                                            maxLength={100}
-                                            disabled={busy}
-                                            placeholder="Player 1 name"
-                                        />
+                                        {canPickMembers ? (
+                                            <select
+                                                id="fm_player_one"
+                                                className="text-field"
+                                                value={playerOneName}
+                                                onChange={(event) =>
+                                                    setPlayerOneName(
+                                                        event.target.value,
+                                                    )
+                                                }
+                                                required
+                                                disabled={busy}
+                                            >
+                                                <option value="">
+                                                    Select team member
+                                                </option>
+                                                {teamMembers.map((name) => (
+                                                    <option
+                                                        key={name}
+                                                        value={name}
+                                                        disabled={
+                                                            name ===
+                                                            playerTwoName
+                                                        }
+                                                    >
+                                                        {name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        ) : (
+                                            <input
+                                                id="fm_player_one"
+                                                className="text-field"
+                                                value={playerOneName}
+                                                onChange={(event) =>
+                                                    setPlayerOneName(
+                                                        event.target.value,
+                                                    )
+                                                }
+                                                required
+                                                maxLength={100}
+                                                disabled={busy}
+                                                placeholder="Player 1 name"
+                                            />
+                                        )}
                                     </div>
                                     <div>
                                         <label
@@ -223,28 +252,69 @@ export function FastMoneyBoard({
                                         >
                                             Player 2 (second)
                                         </label>
-                                        <input
-                                            id="fm_player_two"
-                                            className="text-field"
-                                            value={playerTwoName}
-                                            onChange={(event) =>
-                                                setPlayerTwoName(
-                                                    event.target.value,
-                                                )
-                                            }
-                                            required
-                                            maxLength={100}
-                                            disabled={busy}
-                                            placeholder="Player 2 name"
-                                        />
+                                        {canPickMembers ? (
+                                            <select
+                                                id="fm_player_two"
+                                                className="text-field"
+                                                value={playerTwoName}
+                                                onChange={(event) =>
+                                                    setPlayerTwoName(
+                                                        event.target.value,
+                                                    )
+                                                }
+                                                required
+                                                disabled={busy}
+                                            >
+                                                <option value="">
+                                                    Select team member
+                                                </option>
+                                                {teamMembers.map((name) => (
+                                                    <option
+                                                        key={name}
+                                                        value={name}
+                                                        disabled={
+                                                            name ===
+                                                            playerOneName
+                                                        }
+                                                    >
+                                                        {name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        ) : (
+                                            <input
+                                                id="fm_player_two"
+                                                className="text-field"
+                                                value={playerTwoName}
+                                                onChange={(event) =>
+                                                    setPlayerTwoName(
+                                                        event.target.value,
+                                                    )
+                                                }
+                                                required
+                                                maxLength={100}
+                                                disabled={busy}
+                                                placeholder="Player 2 name"
+                                            />
+                                        )}
                                     </div>
                                 </div>
                                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                                    <span />
+                                    <p className="text-xs font-semibold text-board-ink/70">
+                                        {canPickMembers
+                                            ? 'Pick two different members from the Fast Money team.'
+                                            : 'Enter two different player names.'}
+                                    </p>
                                     <button
                                         type="submit"
                                         className="btn btn-primary w-full sm:w-auto"
-                                        disabled={busy}
+                                        disabled={
+                                            busy ||
+                                            !playerOneName.trim() ||
+                                            !playerTwoName.trim() ||
+                                            playerOneName.trim() ===
+                                                playerTwoName.trim()
+                                        }
                                     >
                                         Confirm players
                                     </button>
