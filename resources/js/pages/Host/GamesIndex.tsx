@@ -1,5 +1,5 @@
-import { Head, Link, useForm } from '@inertiajs/react'
-import type { FormEvent } from 'react'
+import { Head, Link, router, useForm } from '@inertiajs/react'
+import { useState, type FormEvent } from 'react'
 import { AppShell } from '../../components/AppShell'
 import { memberCountLabel, phaseLabel, statusLabel } from '../../lib/game'
 import type { GamePhase, GameStatus, GameTeam } from '../../types'
@@ -63,6 +63,23 @@ export default function GamesIndex({
             ],
         },
     )
+    const [deletingId, setDeletingId] = useState<number | null>(null)
+
+    function destroyGame(game: GameSummary): void {
+        if (
+            !window.confirm(
+                'Delete this game session? This will remove its progress and cannot be undone.',
+            )
+        ) {
+            return
+        }
+
+        setDeletingId(game.id)
+        router.delete(`/host/games/${game.id}`, {
+            preserveScroll: true,
+            onFinish: () => setDeletingId(null),
+        })
+    }
 
     function submit(event: FormEvent) {
         event.preventDefault()
@@ -196,6 +213,16 @@ export default function GamesIndex({
                                             >
                                                 Audience
                                             </a>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary min-h-10 px-4 py-1.5 text-sm text-danger"
+                                                disabled={deletingId === game.id}
+                                                onClick={() => destroyGame(game)}
+                                            >
+                                                {deletingId === game.id
+                                                    ? 'Deleting…'
+                                                    : 'Delete'}
+                                            </button>
                                         </div>
                                     </div>
                                 </li>
