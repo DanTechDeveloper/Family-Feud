@@ -51,7 +51,19 @@ export function memberCountLabel(count: number): string {
     return `${count} ${count === 1 ? 'member' : 'members'}`
 }
 
-
+export function roundLabel(round: string): string {
+    switch (round) {
+        case 'main':
+            return 'Main Game'
+        case 'fast_money':
+            return 'Fast Money'
+        default:
+            // Capitalize words, replace underscores with spaces
+            return round
+                .replace(/_/g, ' ')
+                .replace(/\b\w/g, (c) => c.toUpperCase())
+    }
+}
 
 export function phaseLabel(phase: GamePhase): string {
     if (phase === 'awaiting_reveal') return 'Reveal answer'
