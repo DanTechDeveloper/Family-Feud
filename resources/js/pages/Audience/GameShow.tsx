@@ -1,7 +1,7 @@
 import { Head, usePoll } from '@inertiajs/react'
 import { useEffect, useRef, useState } from 'react'
-import { FastMoneyBoard } from '../../components/FastMoneyBoard'
 import { Brand } from '../../components/Brand'
+import { FastMoneyBoard } from '../../components/FastMoneyBoard'
 import { GameBoard } from '../../components/GameBoard'
 import { Scoreboard } from '../../components/Scoreboard'
 import { pickLatestGame, roundLabel, teamName } from '../../lib/game'
@@ -74,20 +74,40 @@ function awardFlashOf(g: AudienceGame): AwardFlash | null {
     return null
 }
 
-export default function AudienceGameShow({ game }: { game: AudienceGame }) {
-    const [snapshot, setSnapshot] = useState(game)
-    const latestVersion = useRef(game.version)
-    const lastStrikeCount = useRef(game.strikes)
+function AudienceLobby() {
+    return (
+        <div className="flex min-h-dvh flex-col">
+            <Head title="Family Feud · Audience" />
+            <main className="mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-5 pb-8 sm:px-8">
+                <section className="surface-card flex w-full flex-col items-center justify-center p-10 text-center sm:p-14">
+                    <Brand />
+                    <p className="eyebrow mt-8">Audience display</p>
+                    <h1 className="mt-3 font-display text-3xl uppercase leading-tight text-ink sm:text-4xl">
+                        Waiting for the game
+                    </h1>
+                    <p className="mt-3 max-w-md text-sm font-semibold text-ink-muted sm:text-base">
+                        The board will appear here when the host is ready.
+                    </p>
+                </section>
+            </main>
+        </div>
+    )
+}
+
+export default function AudienceGameShow({ game }: { game: AudienceGame | null }) {
+    const [snapshot, setSnapshot] = useState<AudienceGame | null>(game)
+    const latestVersion = useRef(game?.version ?? 0)
+    const lastStrikeCount = useRef(game?.strikes ?? 0)
     const lastFastMoneyStrikeTotal = useRef(
-        (game.fast_money?.p2_strike_counts ?? []).reduce(
+        (game?.fast_money?.p2_strike_counts ?? []).reduce(
             (total, count) => total + count,
             0,
         ),
     )
-    const lastPhase = useRef(game.phase)
-    const lastControllingTeamId = useRef(game.controlling_team_id)
-    const lastRound = useRef(game.round)
-    const lastAwardKey = useRef<string | null>(awardKeyOf(game))
+    const lastPhase = useRef(game?.phase ?? null)
+    const lastControllingTeamId = useRef(game?.controlling_team_id ?? null)
+    const lastRound = useRef(game?.round ?? null)
+    const lastAwardKey = useRef<string | null>(game ? awardKeyOf(game) : null)
     const teamFlashTimer = useRef<number | null>(null)
     const [strikeFlash, setStrikeFlash] = useState(0)
     const [roundFlash, setRoundFlash] = useState<string | null>(null)
@@ -97,6 +117,10 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
     )
 
     useEffect(() => {
+        if (!game) {
+            setSnapshot(null)
+            return
+        }
         if (game.version < latestVersion.current) return
         if (
             game.round === 'main' &&
@@ -131,7 +155,7 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
         lastRound.current = game.round
         lastAwardKey.current = awardKey
         latestVersion.current = game.version
-        setSnapshot((current) => pickLatestGame(current, game))
+        setSnapshot((current) => (current ? pickLatestGame(current, game) : game))
     }, [game])
 
     useEffect(() => {
@@ -180,6 +204,10 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
             background: 'throttle',
         },
     )
+
+    if (!snapshot) {
+        return <AudienceLobby />
+    }
 
     return (
         <div className="flex min-h-dvh flex-col">

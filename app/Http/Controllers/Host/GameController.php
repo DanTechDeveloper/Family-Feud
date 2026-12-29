@@ -102,6 +102,13 @@ class GameController extends Controller
         ]);
     }
 
+    public function destroy(GameSession $game): RedirectResponse
+    {
+        $game->delete();
+
+        return redirect()->route('host.games.index')->with('success', 'Game session deleted.');
+    }
+
     public function action(Request $request, GameSession $game): RedirectResponse
     {
         $data = $request->validate([

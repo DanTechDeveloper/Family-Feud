@@ -38,6 +38,7 @@ Route::middleware('auth')->prefix('host')->name('host.')->group(function (): voi
     Route::post('/games', [HostGameController::class, 'store'])->name('games.store');
     Route::get('/games/{game}', [HostGameController::class, 'show'])->name('games.show');
     Route::post('/games/{game}/actions', [HostGameController::class, 'action'])->name('games.action');
+    Route::delete('/games/{game}', [HostGameController::class, 'destroy'])->name('games.destroy');
 });
 
 // Public, read-only projector view. There is deliberately no audience mutation route.

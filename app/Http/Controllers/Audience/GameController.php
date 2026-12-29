@@ -12,12 +12,20 @@ class GameController extends Controller
 {
     public function __construct(private readonly GameProjection $projection) {}
 
-    public function show(GameSession $game): Response
+    public function show(string $game): Response
     {
-        $game->load(['teams', 'questions.answers']);
+        $session = GameSession::query()->find($game);
+
+        if (! $session) {
+            return Inertia::render('Audience/GameShow', [
+                'game' => null,
+            ]);
+        }
+
+        $session->load(['teams', 'questions.answers']);
 
         return Inertia::render('Audience/GameShow', [
-            'game' => $this->projection->audience($game),
+            'game' => $this->projection->audience($session),
         ]);
     }
 }

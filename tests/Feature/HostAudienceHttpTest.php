@@ -411,7 +411,17 @@ class HostAudienceHttpTest extends TestCase
         $this->put(route('audience.games.show', $game), [])->assertStatus(405);
         $this->delete(route('audience.games.show', $game))->assertStatus(405);
 
-        $this->get('/audience/games/999999')->assertNotFound();
+        $this->get('/audience/games/999999')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Audience/GameShow')
+                ->where('game', null));
+
+        $this->get('/audience/games/-1')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Audience/GameShow')
+                ->where('game', null));
     }
 
     public function test_audience_view_reflects_reveal_and_strike_changes_for_polling(): void
@@ -913,6 +923,25 @@ class HostAudienceHttpTest extends TestCase
         $this->assertNull($game->completed_at);
 
         $post(['action' => 'set_round', 'round' => 'nope'])->assertSessionHasErrors('round');
+    }
+
+    public function test_host_can_delete_a_game_session_and_it_frees_its_teams(): void
+    {
+        $user = User::factory()->create();
+        $survey = $this->createSampleSurvey();
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = app(GameSessionService::class)->create($survey, $firstTeam, $secondTeam);
+
+        $this->delete(route('host.games.destroy', $game))->assertRedirect('/login');
+        $this->assertDatabaseHas('game_sessions', ['id' => $game->id]);
+
+        $this->actingAs($user)
+            ->delete(route('host.games.destroy', $game))
+            ->assertRedirect(route('host.games.index'));
+
+        $this->assertDatabaseMissing('game_sessions', ['id' => $game->id]);
+        $this->assertDatabaseMissing('game_session_teams', ['game_session_id' => $game->id]);
+        $this->assertDatabaseCount('game_session_team_members', 0);
     }
 
     public function test_csrf_protection_rejects_host_mutations_without_a_token(): void
