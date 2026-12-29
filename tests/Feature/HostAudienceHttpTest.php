@@ -737,8 +737,8 @@ class HostAudienceHttpTest extends TestCase
 
         $post([
             'action' => 'setup_fast_money',
-            'player_one_name' => 'Juan',
-            'player_two_name' => 'Maria',
+            'player_one_name' => 'Team B Member 1',
+            'player_two_name' => 'Team B Member 2',
         ])->assertRedirect($showUrl);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_ANSWERS, $game->phase);
 
@@ -753,7 +753,7 @@ class HostAudienceHttpTest extends TestCase
 
         $this->actingAs($user)->get($showUrl)
             ->assertInertia(fn (Assert $page) => $page
-                ->where('game.fast_money.player_one_name', 'Juan')
+                ->where('game.fast_money.player_one_name', 'Team B Member 1')
                 ->where('game.fast_money.questions.0.player_one.text', 'Apple')
                 ->where('game.fast_money.questions.0.player_one.judged', false));
         $audienceResponse = $this->get(route('audience.games.show', $game));

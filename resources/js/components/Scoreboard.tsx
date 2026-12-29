@@ -2,6 +2,7 @@ import { memberCountLabel, roundLabel } from '../lib/game'
 import type { BaseGame } from '../types'
 
 type ScoreboardGame = BaseGame & {
+    question?: { number: number; total: number } | null
     fast_money?: {
         team_id: number | null
         combined_total: number
@@ -25,8 +26,24 @@ export function Scoreboard({
                   score: fastMoney?.combined_total ?? team.score,
               }))
         : game.teams
+    const isLastMainQuestionOver =
+        !isFastMoney &&
+        game.status === 'in_progress' &&
+        game.phase === 'question_over' &&
+        game.question != null &&
+        game.question.number === game.question.total
+    const mainWinnerIds = new Set<number>()
+    if (isLastMainQuestionOver && game.teams.length > 0) {
+        const top = Math.max(...game.teams.map((team) => team.score))
+        for (const team of game.teams) {
+            if (team.score === top) mainWinnerIds.add(team.id)
+        }
+    }
     const teams = baseTeams.map((team) => {
+        const isQuestionOver = !isFastMoney && game.phase === 'question_over'
+        const awarded = isQuestionOver && game.last_award?.team_id === team.id
         const winner = !isFastMoney && game.winner_team_ids.includes(team.id)
+        const mainWinner = mainWinnerIds.has(team.id)
         const controlDecided =
             !isFastMoney &&
             game.phase !== 'awaiting_reveal' &&
@@ -38,23 +55,33 @@ export function Scoreboard({
             game.phase === 'steal'
         const stealing = isSteal && game.steal_team_id === team.id
         const controlling =
+            !isQuestionOver &&
             game.status === 'in_progress' &&
             !isSteal &&
             controlDecided &&
             game.controlling_team_id === team.id
         const active = stealing || controlling
-        const highlighted = active || winner
+        const highlighted = active || winner || awarded || mainWinner
 
         let badge: string | null = null
         if (winner) {
             badge = game.winner_team_ids.length > 1 ? 'Tied winner' : 'Winner'
+        } else if (mainWinner) {
+            badge = mainWinnerIds.size > 1 ? 'Tied main' : 'Main winner'
+        } else if (awarded && game.last_award) {
+            badge =
+                game.last_award.reason === 'steal'
+                    ? 'Stole it!'
+                    : game.last_award.reason === 'steal_failed'
+                      ? 'Kept bank'
+                      : 'Cleared!'
         } else if (stealing) {
             badge = 'STEAL CHANCE'
         } else if (controlling) {
             badge = 'On the board'
         }
 
-        return { team, winner, active, stealing, badge, highlighted }
+        return { team, winner, mainWinner, active, stealing, badge, highlighted }
     })
 
     if (compact) {
@@ -73,6 +100,7 @@ export function Scoreboard({
                         ({
                             team,
                             winner,
+                            mainWinner,
                             active,
                             stealing,
                             badge,
@@ -83,9 +111,11 @@ export function Scoreboard({
                                 className={`flex min-w-0 items-center justify-between gap-3 rounded-xl border px-2.5 py-1.5 sm:px-3 ${
                                     stealing
                                         ? 'border-danger/60 bg-danger/10'
-                                        : highlighted
-                                          ? 'border-accent/50 bg-accent/10'
-                                          : 'border-border/60 bg-canvas/40'
+                                        : mainWinner
+                                          ? 'border-emerald-300/40 bg-emerald-400/10'
+                                          : highlighted
+                                            ? 'border-accent/50 bg-accent/10'
+                                            : 'border-border/60 bg-canvas/40'
                                 }`}
                                 aria-label={`${team.name}, ${memberCountLabel(team.members.length)}: ${team.score} points${
                                     badge ? `, ${badge}` : ''
@@ -100,7 +130,7 @@ export function Scoreboard({
                                     </h2>
                                     {badge && (
                                         <span
-                                            className={`chip ${stealing ? 'chip-steal' : 'chip-accent'} mt-0.5 max-w-full overflow-hidden text-ellipsis px-1.5 py-0.5 text-[0.5rem] tracking-[0.08em]`}
+                                            className={`chip ${stealing ? 'chip-steal' : mainWinner ? 'chip-winner' : 'chip-accent'} mt-0.5 max-w-full overflow-hidden text-ellipsis px-1.5 py-0.5 text-[0.5rem] tracking-[0.08em]`}
                                         >
                                             {active && !winner && (
                                                 <span
@@ -141,6 +171,7 @@ export function Scoreboard({
                     ({
                         team,
                         winner,
+                        mainWinner,
                         active,
                         stealing,
                         badge,
@@ -148,7 +179,7 @@ export function Scoreboard({
                     }) => (
                         <article
                             key={team.id}
-                            className={`score-card ${highlighted ? (stealing ? 'score-card-steal' : 'score-card-active') : ''}`}
+                            className={`score-card ${highlighted ? (stealing ? 'score-card-steal' : mainWinner ? 'score-card-winner' : 'score-card-active') : ''}`}
                             aria-label={`${team.name}, ${memberCountLabel(team.members.length)}: ${team.score} points${
                                 badge ? `, ${badge}` : ''
                             }`}
@@ -170,7 +201,7 @@ export function Scoreboard({
                                 </div>
                                 {badge && (
                                     <span
-                                        className={`chip ${stealing ? 'chip-steal' : 'chip-accent'} px-2 py-0.5 text-[0.58rem] tracking-[0.12em] sm:px-2.5 sm:text-[0.64rem]`}
+                                        className={`chip ${stealing ? 'chip-steal' : mainWinner ? 'chip-winner' : 'chip-accent'} px-2 py-0.5 text-[0.58rem] tracking-[0.12em] sm:px-2.5 sm:text-[0.64rem]`}
                                     >
                                         {active && !winner && (
                                             <span

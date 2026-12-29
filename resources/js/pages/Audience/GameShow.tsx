@@ -4,16 +4,75 @@ import { FastMoneyBoard } from '../../components/FastMoneyBoard'
 import { Brand } from '../../components/Brand'
 import { GameBoard } from '../../components/GameBoard'
 import { Scoreboard } from '../../components/Scoreboard'
-import {
-    awardSummary,
-    pickLatestGame,
-    roundLabel,
-    teamName,
-} from '../../lib/game'
+import { pickLatestGame, roundLabel, teamName } from '../../lib/game'
 import type { AudienceGame } from '../../types'
 
 const POLL_INTERVAL_MS = 1300
-const TEAM_FLASH_DELAY_MS = 1000
+
+type AwardFlash = { eyebrow: string; title: string; sub: string }
+
+function awardKeyOf(g: AudienceGame): string | null {
+    if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
+        return `award:${g.version}:${g.last_award.team_id}:${g.last_award.reason}`
+    }
+    if (g.status === 'finished') {
+        return `finished:${g.version}:${g.round}`
+    }
+    if (g.round === 'fast_money' && g.phase === 'fast_money_results') {
+        return `fm:${g.version}`
+    }
+    return null
+}
+
+function awardFlashOf(g: AudienceGame): AwardFlash | null {
+    if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
+        const team = teamName(g.teams, g.last_award.team_id)
+        const points = g.last_award.amount
+        if (g.last_award.reason === 'steal') {
+            return {
+                eyebrow: 'Steal!',
+                title: team,
+                sub: `Takes ${points} pts`,
+            }
+        }
+        if (g.last_award.reason === 'steal_failed') {
+            return {
+                eyebrow: 'Steal failed',
+                title: team,
+                sub: `Keeps ${points} pts`,
+            }
+        }
+        return {
+            eyebrow: 'Board cleared!',
+            title: team,
+            sub: `Wins ${points} pts`,
+        }
+    }
+    if (
+        g.round === 'fast_money' &&
+        (g.phase === 'fast_money_results' || g.status === 'finished')
+    ) {
+        const team = g.fast_money?.team_name ?? 'Fast Money'
+        const total = g.fast_money?.combined_total ?? 0
+        return { eyebrow: 'Fast Money', title: team, sub: `${total} pts total` }
+    }
+    if (g.status === 'finished') {
+        const winners = g.teams
+            .filter((t) => g.winner_team_ids.includes(t.id))
+            .map((t) => t.name)
+        if (winners.length > 1) {
+            return {
+                eyebrow: 'Game over',
+                title: 'Tie game',
+                sub: winners.join(' & '),
+            }
+        }
+        if (winners.length === 1) {
+            return { eyebrow: 'Game over', title: winners[0], sub: 'Winner!' }
+        }
+    }
+    return null
+}
 
 export default function AudienceGameShow({ game }: { game: AudienceGame }) {
     const [snapshot, setSnapshot] = useState(game)
@@ -28,14 +87,11 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
     const lastPhase = useRef(game.phase)
     const lastControllingTeamId = useRef(game.controlling_team_id)
     const lastRound = useRef(game.round)
+    const lastAwardKey = useRef<string | null>(awardKeyOf(game))
     const teamFlashTimer = useRef<number | null>(null)
     const [strikeFlash, setStrikeFlash] = useState(0)
     const [roundFlash, setRoundFlash] = useState<string | null>(null)
-    const [phaseFlash, setPhaseFlash] = useState<{
-        eyebrow: string
-        title: string
-        sub: string
-    } | null>(null)
+    const [awardFlash, setAwardFlash] = useState<AwardFlash | null>(null)
     const [connection, setConnection] = useState<'live' | 'reconnecting'>(
         'live',
     )
@@ -63,45 +119,17 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
         if (game.round !== lastRound.current) {
             setRoundFlash(game.round)
         }
-        if (game.phase !== 'awaiting_play' && teamFlashTimer.current !== null) {
-            window.clearTimeout(teamFlashTimer.current)
-            teamFlashTimer.current = null
-        }
-        if (
-            game.phase === 'awaiting_play' &&
-            lastPhase.current !== 'awaiting_play'
-        ) {
-            if (teamFlashTimer.current !== null) {
-                window.clearTimeout(teamFlashTimer.current)
-            }
-            const title = teamName(game.teams, game.controlling_team_id)
-            const delay =
-                lastPhase.current === 'awaiting_team' ? 0 : TEAM_FLASH_DELAY_MS
-            teamFlashTimer.current = window.setTimeout(() => {
-                setPhaseFlash({
-                    eyebrow: 'Who got the answer',
-                    title,
-                    sub: 'Play or Pass?',
-                })
-                teamFlashTimer.current = null
-            }, delay)
-        }
-        if (lastPhase.current === 'awaiting_play' && game.phase === 'open') {
-            const passed =
-                game.controlling_team_id !== lastControllingTeamId.current
-            setPhaseFlash({
-                eyebrow: 'Decision',
-                title: passed ? 'Pass!' : 'Play!',
-                sub: passed
-                    ? `${teamName(game.teams, game.controlling_team_id)} plays`
-                    : `${teamName(game.teams, game.controlling_team_id)} will play`,
-            })
+        const awardKey = awardKeyOf(game)
+        if (awardKey && awardKey !== lastAwardKey.current) {
+            const flash = awardFlashOf(game)
+            if (flash) setAwardFlash(flash)
         }
         lastStrikeCount.current = game.strikes
         lastFastMoneyStrikeTotal.current = fastMoneyStrikeTotal
         lastPhase.current = game.phase
         lastControllingTeamId.current = game.controlling_team_id
         lastRound.current = game.round
+        lastAwardKey.current = awardKey
         latestVersion.current = game.version
         setSnapshot((current) => pickLatestGame(current, game))
     }, [game])
@@ -119,10 +147,10 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
     }, [roundFlash])
 
     useEffect(() => {
-        if (!phaseFlash) return
-        const timer = window.setTimeout(() => setPhaseFlash(null), 1800)
+        if (!awardFlash) return
+        const timer = window.setTimeout(() => setAwardFlash(null), 1800)
         return () => window.clearTimeout(timer)
-    }, [phaseFlash])
+    }, [awardFlash])
 
     useEffect(() => {
         return () => {
@@ -153,8 +181,6 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
         },
     )
 
-    const award = awardSummary(snapshot)
-
     return (
         <div className="flex min-h-dvh flex-col">
             <Head title={`${snapshot.title} · Audience`} />
@@ -183,19 +209,19 @@ export default function AudienceGameShow({ game }: { game: AudienceGame }) {
                         </div>
                     </div>
                 )}
-                {phaseFlash && (
+                {awardFlash && (
                     <div
                         className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
                         aria-hidden="true"
                     >
                         <div className="phase-flash">
                             <p className="phase-flash-eyebrow">
-                                {phaseFlash.eyebrow}
+                                {awardFlash.eyebrow}
                             </p>
                             <p className="phase-flash-title">
-                                {phaseFlash.title}
+                                {awardFlash.title}
                             </p>
-                            <p className="phase-flash-sub">{phaseFlash.sub}</p>
+                            <p className="phase-flash-sub">{awardFlash.sub}</p>
                         </div>
                     </div>
                 )}

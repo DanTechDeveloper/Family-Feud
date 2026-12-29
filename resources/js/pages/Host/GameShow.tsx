@@ -20,6 +20,7 @@ type ActionPayload = {
     question_index?: number
 }
 
+
 export default function GameShow({
     game,
     audienceUrl,
@@ -35,6 +36,7 @@ export default function GameShow({
         .props
     const [busy, setBusy] = useState(false)
     const [pendingReveal, setPendingReveal] = useState<HostAnswer | null>(null)
+    const [pendingStealAnswer, setPendingStealAnswer] = useState<HostAnswer | null>(null)
     const [pendingStrike, setPendingStrike] = useState(false)
     const [pendingStealFailed, setPendingStealFailed] = useState(false)
     const [lastGameVersion, setLastGameVersion] = useState(game.version)
@@ -42,6 +44,7 @@ export default function GameShow({
     if (lastGameVersion !== game.version) {
         setLastGameVersion(game.version)
         setPendingReveal(null)
+        setPendingStealAnswer(null)
         setPendingStrike(false)
         setPendingStealFailed(false)
     }
@@ -57,6 +60,7 @@ export default function GameShow({
                 preserveState: true,
                 onError: () => {
                     setPendingReveal(null)
+                    setPendingStealAnswer(null)
                     setPendingStrike(false)
                     setPendingStealFailed(false)
                 },
@@ -232,13 +236,27 @@ export default function GameShow({
                             )
                         }
                         onCancelStrike={() => setPendingStrike(false)}
-                        onStealAnswer={(answer) =>
-                            runAction({
-                                action: 'resolve_steal',
-                                outcome: 'success',
-                                answer_id: answer.id,
-                            })
-                        }
+                        pendingStealAnswer={pendingStealAnswer}
+                        onStealAnswer={(answer) => {
+                            if (busy) return
+                            setPendingStealAnswer(answer)
+                        }}
+                        onConfirmStealAnswer={() => {
+                            if (!pendingStealAnswer) return
+                            runAction(
+                                {
+                                    action: 'resolve_steal',
+                                    outcome: 'success',
+                                    answer_id: pendingStealAnswer.id,
+                                },
+                                () => {
+                                    setPendingStealAnswer(null)
+                                },
+                            )
+                        }}
+                        onCancelStealAnswer={() => {
+                            setPendingStealAnswer(null)
+                        }}
                         pendingStealFailed={pendingStealFailed}
                         onStealFailed={() => {
                             if (busy) return

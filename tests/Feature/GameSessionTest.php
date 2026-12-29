@@ -1075,18 +1075,18 @@ class GameSessionTest extends TestCase
         }
 
         $this->assertDomainError(
-            fn () => $this->service->setupFastMoney($game, 'A', 'B', $game->version - 1),
+            fn () => $this->service->setupFastMoney($game, 'Team A Member 1', 'Team A Member 2', $game->version - 1),
             'changed in another tab',
         );
         $this->assertDomainError(
-            fn () => $this->service->setupFastMoney($game, '  ', 'Maria', $game->version),
+            fn () => $this->service->setupFastMoney($game, '  ', 'Team A Member 2', $game->version),
             'Enter both Fast Money player names',
         );
 
-        $game = $this->service->setupFastMoney($game, 'Juan', 'Maria', $game->version);
+        $game = $this->service->setupFastMoney($game, 'Team A Member 1', 'Team A Member 2', $game->version);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_P1_ANSWERS, $game->phase);
-        $this->assertSame('Juan', $game->fast_money_player_one_name);
-        $this->assertSame('Maria', $game->fast_money_player_two_name);
+        $this->assertSame('Team A Member 1', $game->fast_money_player_one_name);
+        $this->assertSame('Team A Member 2', $game->fast_money_player_two_name);
         $this->assertSame('Fast Money setup', $this->projection->host($game)['undo_label']);
 
         $this->assertDomainError(
@@ -1297,7 +1297,7 @@ class GameSessionTest extends TestCase
     public function test_fast_money_holds_final_no_match_verdict_for_both_players_before_continue(): void
     {
         $game = $this->fastMoneyGame();
-        $game = $this->service->setupFastMoney($game, 'Juan', 'Maria', $game->version);
+        $game = $this->service->setupFastMoney($game, 'Team A Member 1', 'Team A Member 2', $game->version);
         $game = $this->service->submitFastMoneyAnswers(
             $game,
             ['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'],
@@ -1364,13 +1364,13 @@ class GameSessionTest extends TestCase
         $this->assertSame(0, $game->fastMoneyAnswers()->count());
 
         $game = $this->service->setRound($game, GameSession::ROUND_FAST_MONEY, $game->version);
-        $game = $this->service->setupFastMoney($game, 'Juan', 'Maria', $game->version);
+        $game = $this->service->setupFastMoney($game, 'Team A Member 1', 'Team A Member 2', $game->version);
         $game = $this->service->undo($game, $game->version);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_SETUP, $game->phase);
         $this->assertNull($game->fast_money_player_one_name);
         $this->assertNull($game->fast_money_player_two_name);
 
-        $game = $this->service->setupFastMoney($game, 'Juan', 'Maria', $game->version);
+        $game = $this->service->setupFastMoney($game, 'Team A Member 1', 'Team A Member 2', $game->version);
         $game = $this->service->submitFastMoneyAnswers(
             $game,
             ['Apple', 'Banana', 'Cherry', 'Date', 'Elderberry'],
@@ -1481,7 +1481,7 @@ class GameSessionTest extends TestCase
     public function test_fast_money_p2_strikes_are_counted_scoped_and_undoable(): void
     {
         $game = $this->fastMoneyGame();
-        $game = $this->service->setupFastMoney($game, 'Juan', 'Maria', $game->version);
+        $game = $this->service->setupFastMoney($game, 'Team A Member 1', 'Team A Member 2', $game->version);
 
         $this->assertDomainError(
             fn () => $this->service->strikeFastMoneyAnswer($game, 0, $game->version),
@@ -1521,7 +1521,7 @@ class GameSessionTest extends TestCase
         $game = $this->service->strikeFastMoneyAnswer($game, 2, $game->version);
         $this->assertSame($versionBeforeStrike + 1, $game->version);
         $this->assertSame([0, 0, 1, 0, 0], $game->fast_money_p2_strikes);
-        $this->assertSame('Strike Maria Q3', $this->projection->host($game)['undo_label']);
+        $this->assertSame('Strike Team A Member 2 Q3', $this->projection->host($game)['undo_label']);
 
         $game = $this->service->strikeFastMoneyAnswer($game, 2, $game->version);
         $this->assertSame([0, 0, 2, 0, 0], $game->fast_money_p2_strikes);

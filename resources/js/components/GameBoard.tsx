@@ -29,6 +29,9 @@ type GameBoardProps = {
     onConfirmStrike?: () => void
     onCancelStrike?: () => void
     onStealAnswer?: (answer: HostAnswer) => void
+    pendingStealAnswer?: HostAnswer | null
+    onConfirmStealAnswer?: () => void
+    onCancelStealAnswer?: () => void
     pendingStealFailed?: boolean
     onStealFailed?: () => void
     onConfirmStealFailed?: () => void
@@ -56,6 +59,9 @@ export function GameBoard({
     onConfirmStrike,
     onCancelStrike,
     onStealAnswer,
+    pendingStealAnswer = null,
+    onConfirmStealAnswer,
+    onCancelStealAnswer,
     pendingStealFailed = false,
     onStealFailed,
     onConfirmStealFailed,
@@ -346,6 +352,10 @@ export function GameBoard({
                                 pendingReveal?.id !== undefined &&
                                 'id' in answer &&
                                 (answer as HostAnswer).id === pendingReveal.id
+                            const isPendingSteal =
+                                pendingStealAnswer?.id !== undefined &&
+                                'id' in answer &&
+                                (answer as HostAnswer).id === pendingStealAnswer.id
 
                             return (
                                 <div key={answer.index} className="space-y-2">
@@ -395,6 +405,43 @@ export function GameBoard({
                                                             disabled={busy}
                                                             onClick={
                                                                 onCancelReveal
+                                                            }
+                                                        >
+                                                            NO
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                    {isPendingSteal &&
+                                        onConfirmStealAnswer &&
+                                        onCancelStealAnswer && (
+                                            <div
+                                                className="rounded-2xl border border-accent/45 bg-board-deep/70 p-3"
+                                                role="status"
+                                            >
+                                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                                    <p className="text-sm font-bold leading-snug text-board-ink">
+                                                        Steal with answer #
+                                                        {answer.index + 1}?
+                                                    </p>
+                                                    <div className="flex gap-2">
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-primary min-w-20 py-2"
+                                                            disabled={busy}
+                                                            onClick={
+                                                                onConfirmStealAnswer
+                                                            }
+                                                        >
+                                                            YES
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-secondary min-w-20 py-2"
+                                                            disabled={busy}
+                                                            onClick={
+                                                                onCancelStealAnswer
                                                             }
                                                         >
                                                             NO

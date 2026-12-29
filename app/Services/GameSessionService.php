@@ -360,6 +360,22 @@ class GameSessionService
                 throw new DomainException('Fast Money player names must be 100 characters or fewer.');
             }
 
+            if ($playerOneName === $playerTwoName) {
+                throw new DomainException('Choose two different Fast Money players.');
+            }
+
+            $team = $this->team($game, $this->requiredTeamId($game->fast_money_team_id), 'The selected Fast Money team no longer exists.');
+            $memberNames = $team->members->pluck('name')->all();
+            if (count($memberNames) >= 2) {
+                if (! in_array($playerOneName, $memberNames, true) || ! in_array($playerTwoName, $memberNames, true)) {
+                    throw new DomainException('Fast Money players must be members of the selected team.');
+                }
+            } elseif (count($memberNames) === 1) {
+                if ($playerOneName !== $memberNames[0] && $playerTwoName !== $memberNames[0]) {
+                    throw new DomainException('At least one Fast Money player must be from the selected team.');
+                }
+            }
+
             $this->captureUndo($game, 'Fast Money setup');
 
             $game->fill([
