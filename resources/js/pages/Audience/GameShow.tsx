@@ -126,7 +126,11 @@ function AudienceLobby() {
     )
 }
 
-export default function AudienceGameShow({ game }: { game: AudienceGame | null }) {
+export default function AudienceGameShow({
+    game,
+}: {
+    game: AudienceGame | null
+}) {
     const [snapshot, setSnapshot] = useState<AudienceGame | null>(game)
     const latestVersion = useRef(game?.version ?? 0)
     const lastStrikeCount = useRef(game?.strikes ?? 0)
@@ -198,7 +202,9 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
         lastRound.current = game.round
         lastAwardKey.current = awardKey
         latestVersion.current = game.version
-        setSnapshot((current) => (current ? pickLatestGame(current, game) : game))
+        setSnapshot((current) =>
+            current ? pickLatestGame(current, game) : game,
+        )
     }, [game])
 
     useEffect(() => {
