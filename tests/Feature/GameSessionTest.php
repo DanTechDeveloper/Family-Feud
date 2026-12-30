@@ -399,7 +399,7 @@ class GameSessionTest extends TestCase
         );
         $this->assertDomainError(
             fn () => $this->service->revealAnswer($game, $game->questions[0]->answers[0]->id, $game->version),
-            'while answering',
+            'already revealed',
         );
         $this->assertDomainError(
             fn () => $this->service->addStrike($game, $game->version),
@@ -1655,6 +1655,152 @@ class GameSessionTest extends TestCase
         $this->assertSame(
             ['Team B Member 1', 'Team B Member 2', 'Team B Member 3', 'Team B Member 4'],
             $game->teams[1]->members->pluck('name')->all(),
+        );
+    }
+
+    public function test_failed_steal_allows_optional_cosmetic_reveal_without_changing_score(): void
+    {
+        $survey = $this->createSampleSurvey();
+        $this->addQuestion($survey, 'Name another school item.');
+        $survey = $survey->fresh(['questions.answers']);
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $game = $this->service->start($game, $game->version);
+        $answers = $game->questions[0]->answers;
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->resolveSteal($game, 'fail', null, $game->version);
+
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertSame(35, $game->teams[0]->score);
+        $this->assertSame(0, $game->teams[1]->score);
+        $this->assertSame(0, $game->bank);
+        $this->assertSame('steal_failed', $game->last_award_reason);
+        $this->assertSame(1, $game->questions[0]->answers->filter->isRevealed()->count());
+
+        $versionBeforeReveal = $game->version;
+        $game = $this->service->revealAnswer($game, $answers[1]->id, $game->version);
+
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
+        $this->assertSame(35, $game->teams[0]->score);
+        $this->assertSame(0, $game->teams[1]->score);
+        $this->assertSame(0, $game->bank);
+        $this->assertSame('steal_failed', $game->last_award_reason);
+        $this->assertSame($game->teams[0]->id, $game->last_award_team_id);
+        $this->assertSame(35, $game->last_award_amount);
+        $this->assertSame(2, $game->questions[0]->answers->filter->isRevealed()->count());
+        $this->assertSame($versionBeforeReveal + 1, $game->version);
+
+        $game = $this->service->nextQuestion($game, $game->version);
+
+        $this->assertSame(1, $game->current_question_index);
+        $this->assertSame(GameSession::PHASE_AWAITING_REVEAL, $game->phase);
+    }
+
+    public function test_successful_steal_allows_optional_cosmetic_reveal_without_changing_score(): void
+    {
+        $survey = $this->createSampleSurvey();
+        $this->addQuestion($survey, 'Name another school item.');
+        $survey = $survey->fresh(['questions.answers']);
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $game = $this->service->start($game, $game->version);
+        $answers = $game->questions[0]->answers;
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->resolveSteal($game, 'success', $answers[1]->id, $game->version);
+
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertSame(60, $game->teams[1]->score);
+        $this->assertSame(0, $game->teams[0]->score);
+        $this->assertSame(0, $game->bank);
+        $this->assertSame('steal', $game->last_award_reason);
+
+        $game = $this->service->revealAnswer($game, $answers[2]->id, $game->version);
+
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertSame(60, $game->teams[1]->score);
+        $this->assertSame(0, $game->teams[0]->score);
+        $this->assertSame(0, $game->bank);
+        $this->assertSame('steal', $game->last_award_reason);
+        $this->assertSame(60, $game->last_award_amount);
+        $this->assertSame($game->teams[1]->id, $game->last_award_team_id);
+        $this->assertTrue($game->questions[0]->answers->firstWhere('id', $answers[2]->id)->isRevealed());
+    }
+
+    public function test_cosmetic_reveal_after_final_question_steal_keeps_finished_state_and_undoes(): void
+    {
+        $survey = $this->createSampleSurvey();
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $game = $this->service->start($game, $game->version);
+        $answers = $game->questions[0]->answers;
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->resolveSteal($game, 'fail', null, $game->version);
+
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertNotNull($game->completed_at);
+
+        $game = $this->service->revealAnswer($game, $answers[1]->id, $game->version);
+
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertNotNull($game->completed_at);
+        $this->assertSame(35, $game->teams[0]->score);
+        $this->assertSame(0, $game->bank);
+        $this->assertTrue($game->questions[0]->answers->firstWhere('id', $answers[1]->id)->isRevealed());
+
+        $game = $this->service->undo($game, $game->version);
+
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_QUESTION_OVER, $game->phase);
+        $this->assertFalse($game->fresh(['questions.answers'])->questions[0]->answers->firstWhere('id', $answers[1]->id)->isRevealed());
+        $this->assertSame(35, $game->teams[0]->score);
+    }
+
+    public function test_cosmetic_question_over_reveal_rejects_stale_version_and_already_revealed_answer(): void
+    {
+        $survey = $this->createSampleSurvey();
+        $this->addQuestion($survey, 'Name another school item.');
+        $survey = $survey->fresh(['questions.answers']);
+        [$firstTeam, $secondTeam] = $this->createTwoTeams();
+        $game = $this->service->create($survey, $firstTeam, $secondTeam);
+        $game = $this->service->start($game, $game->version);
+        $answers = $game->questions[0]->answers;
+        $game = $this->service->revealAnswer($game, $answers[0]->id, $game->version);
+        $game = $this->service->assignTeam($game, $game->teams[0]->id, $game->version);
+        $game = $this->service->choosePlayOrPass($game, false, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->addStrike($game, $game->version);
+        $game = $this->service->resolveSteal($game, 'fail', null, $game->version);
+        $version = $game->version;
+
+        $this->assertDomainError(
+            fn () => $this->service->revealAnswer($game, $answers[1]->id, $version - 1),
+            'This game changed in another tab. Refresh and try again.',
+        );
+
+        $game = $this->service->revealAnswer($game, $answers[1]->id, $version);
+
+        $this->assertDomainError(
+            fn () => $this->service->revealAnswer($game, $answers[1]->id, $game->version),
+            'already revealed',
         );
     }
 

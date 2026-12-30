@@ -13,7 +13,7 @@ type AwardFlash = { eyebrow: string; title: string; sub: string }
 
 function awardKeyOf(g: AudienceGame): string | null {
     if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
-        return `award:${g.version}:${g.last_award.team_id}:${g.last_award.reason}`
+        return `award:${g.question?.number ?? 0}:${g.last_award.team_id}:${g.last_award.reason}:${g.last_award.amount}`
     }
     if (g.status === 'finished') {
         return `finished:${g.version}:${g.round}`

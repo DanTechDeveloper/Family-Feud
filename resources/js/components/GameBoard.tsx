@@ -367,7 +367,8 @@ export function GameBoard({
                                         busy={busy}
                                         canReveal={
                                             variant === 'host' &&
-                                            canRevealAnswers(game.phase) &&
+                                            (canRevealAnswers(game.phase) ||
+                                                game.phase === 'question_over') &&
                                             !answer.revealed
                                         }
                                         canSteal={
@@ -526,11 +527,28 @@ export function GameBoard({
 
                     {questionComplete && (
                         <p className="mt-4 text-center text-xs font-bold uppercase tracking-[0.16em] text-board-ink/65">
-                            {game.status === 'finished'
-                                ? 'Final board · unrevealed answers stay hidden'
-                                : variant === 'host'
-                                  ? 'Question complete · advance when ready'
-                                  : 'Question complete · unrevealed answers stay hidden'}
+                            {(() => {
+                                const hasUnrevealed = game.answers.some(
+                                    (answer) => !answer.revealed,
+                                )
+
+                                if (game.status === 'finished') {
+                                    if (!hasUnrevealed) return 'Final board · all answers revealed'
+                                    return variant === 'host'
+                                        ? 'Final board · reveal remaining answers if needed'
+                                        : 'Final board · unrevealed answers may still be revealed'
+                                }
+
+                                if (hasUnrevealed) {
+                                    return variant === 'host'
+                                        ? 'Question complete · reveal remaining answers or advance'
+                                        : 'Question complete · unrevealed answers may still be revealed'
+                                }
+
+                                return variant === 'host'
+                                    ? 'Question complete · advance when ready'
+                                    : 'Question complete'
+                            })()}
                         </p>
                     )}
                 </div>

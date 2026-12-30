@@ -191,6 +191,22 @@ class GameSessionService
             $game = $this->lockGame($game, $expectedVersion);
             $this->ensureMainRound($game);
 
+            if ($game->phase === GameSession::PHASE_QUESTION_OVER) {
+                if (! in_array($game->status, [GameSession::STATUS_IN_PROGRESS, GameSession::STATUS_FINISHED], true)) {
+                    throw new DomainException('Answers can only be revealed while answering.');
+                }
+
+                $question = $this->currentQuestion($game);
+                $answer = $this->availableAnswer($question, $answerId);
+
+                $this->captureUndo($game, "Reveal #{$answer->position}");
+
+                $answer->revealed_at = now();
+                $answer->save();
+
+                return $this->commit($game);
+            }
+
             if ($game->status !== GameSession::STATUS_IN_PROGRESS || ! in_array($game->phase, [GameSession::PHASE_AWAITING_REVEAL, GameSession::PHASE_OPEN], true)) {
                 throw new DomainException('Answers can only be revealed while answering.');
             }
