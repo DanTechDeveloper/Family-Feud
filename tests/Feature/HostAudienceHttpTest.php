@@ -868,15 +868,15 @@ class HostAudienceHttpTest extends TestCase
             }
             $post($payload)->assertRedirect($showUrl);
         }
-        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
-        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
         $this->assertSame(4, $game->current_question_index);
-        $this->assertNull($game->completed_at);
+        $this->assertNotNull($game->completed_at);
 
         $this->actingAs($user)->get($showUrl)
             ->assertInertia(fn (Assert $page) => $page
-                ->where('game.phase', GameSession::PHASE_FAST_MONEY_P2_REVEAL)
-                ->where('game.status', GameSession::STATUS_IN_PROGRESS)
+                ->where('game.phase', GameSession::PHASE_FAST_MONEY_RESULTS)
+                ->where('game.status', GameSession::STATUS_FINISHED)
                 ->where('game.fast_money.questions.4.player_two.text', 'Jam')
                 ->where('game.fast_money.questions.4.player_two.judged', true)
                 ->where('game.fast_money.questions.4.player_two.points', 30)
@@ -884,15 +884,12 @@ class HostAudienceHttpTest extends TestCase
 
         $audienceResponse = $this->get(route('audience.games.show', $game));
         $audienceResponse->assertInertia(fn (Assert $page) => $page
-            ->where('game.phase', GameSession::PHASE_FAST_MONEY_P2_REVEAL)
-            ->where('game.status', GameSession::STATUS_IN_PROGRESS)
+            ->where('game.phase', GameSession::PHASE_FAST_MONEY_RESULTS)
+            ->where('game.status', GameSession::STATUS_FINISHED)
             ->where('game.fast_money.questions.4.player_two.text', 'Jam')
             ->where('game.fast_money.questions.4.player_two.judged', true)
             ->where('game.fast_money.questions.4.player_two.points', 30)
             ->where('game.fast_money.combined_total', 148));
-
-        $post(['action' => 'continue_fast_money'])->assertRedirect($showUrl);
-        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
 
         $this->actingAs($user)->get($showUrl)

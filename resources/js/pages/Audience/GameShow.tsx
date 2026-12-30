@@ -11,6 +11,38 @@ const POLL_INTERVAL_MS = 1300
 
 type AwardFlash = { eyebrow: string; title: string; sub: string }
 
+const strikeSfx =
+    typeof Audio !== 'undefined'
+        ? Object.assign(
+              new Audio('/Sound Effects/Family Feud Strike SFX.mp3'),
+              { preload: 'auto' },
+          )
+        : null
+
+const correctSfx =
+    typeof Audio !== 'undefined'
+        ? Object.assign(
+              new Audio('/Sound Effects/Family Feud Correct Sound Effect.mp3'),
+              { preload: 'auto' },
+          )
+        : null
+
+function playStrikeSfx() {
+    if (!strikeSfx) return
+    strikeSfx.currentTime = 0
+    void strikeSfx.play().catch(() => {})
+}
+
+function playCorrectSfx() {
+    if (!correctSfx) return
+    correctSfx.currentTime = 0
+    void correctSfx.play().catch(() => {})
+}
+
+function revealedCountOf(g: AudienceGame): number {
+    return (g.answers ?? []).filter((a) => a.revealed).length
+}
+
 function awardKeyOf(g: AudienceGame): string | null {
     if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
         return `award:${g.question?.number ?? 0}:${g.last_award.team_id}:${g.last_award.reason}:${g.last_award.amount}`
@@ -98,6 +130,8 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
     const [snapshot, setSnapshot] = useState<AudienceGame | null>(game)
     const latestVersion = useRef(game?.version ?? 0)
     const lastStrikeCount = useRef(game?.strikes ?? 0)
+    const lastRevealedCount = useRef(game ? revealedCountOf(game) : 0)
+    const lastQuestionNumber = useRef(game?.question?.number ?? null)
     const lastFastMoneyStrikeTotal = useRef(
         (game?.fast_money?.p2_strike_counts ?? []).reduce(
             (total, count) => total + count,
@@ -127,6 +161,16 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
             game.strikes > lastStrikeCount.current
         ) {
             setStrikeFlash(game.strikes)
+            playStrikeSfx()
+        }
+        const revealedCount = revealedCountOf(game)
+        if (
+            game.round === 'main' &&
+            lastRound.current === 'main' &&
+            game.question?.number === lastQuestionNumber.current &&
+            revealedCount > lastRevealedCount.current
+        ) {
+            playCorrectSfx()
         }
         const fastMoneyStrikeTotal = (
             game.fast_money?.p2_strike_counts ?? []
@@ -138,6 +182,7 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
             fastMoneyStrikeTotal > lastFastMoneyStrikeTotal.current
         ) {
             setStrikeFlash(1)
+            playStrikeSfx()
         }
         const awardKey = awardKeyOf(game)
         if (awardKey && awardKey !== lastAwardKey.current) {
@@ -145,6 +190,8 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
             if (flash) setAwardFlash(flash)
         }
         lastStrikeCount.current = game.strikes
+        lastRevealedCount.current = revealedCount
+        lastQuestionNumber.current = game.question?.number ?? null
         lastFastMoneyStrikeTotal.current = fastMoneyStrikeTotal
         lastPhase.current = game.phase
         lastControllingTeamId.current = game.controlling_team_id
