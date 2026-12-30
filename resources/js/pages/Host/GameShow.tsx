@@ -106,7 +106,7 @@ export default function GameShow({
             )}
 
             <div className="mt-5">
-                <Scoreboard game={game} compact />
+                <Scoreboard game={game} compact={true} />
             </div>
 
             {game.status === 'finished' && winners.length > 0 && (

@@ -110,7 +110,6 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
     const lastAwardKey = useRef<string | null>(game ? awardKeyOf(game) : null)
     const teamFlashTimer = useRef<number | null>(null)
     const [strikeFlash, setStrikeFlash] = useState(0)
-    const [roundFlash, setRoundFlash] = useState<string | null>(null)
     const [awardFlash, setAwardFlash] = useState<AwardFlash | null>(null)
     const [connection, setConnection] = useState<'live' | 'reconnecting'>(
         'live',
@@ -140,9 +139,6 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
         ) {
             setStrikeFlash((value) => value + 1)
         }
-        if (game.round !== lastRound.current) {
-            setRoundFlash(game.round)
-        }
         const awardKey = awardKeyOf(game)
         if (awardKey && awardKey !== lastAwardKey.current) {
             const flash = awardFlashOf(game)
@@ -163,13 +159,6 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
         const timer = window.setTimeout(() => setStrikeFlash(0), 1200)
         return () => window.clearTimeout(timer)
     }, [strikeFlash])
-
-    useEffect(() => {
-        if (!roundFlash) return
-        const timer = window.setTimeout(() => setRoundFlash(null), 1800)
-        return () => window.clearTimeout(timer)
-    }, [roundFlash])
-
     useEffect(() => {
         if (!awardFlash) return
         const timer = window.setTimeout(() => setAwardFlash(null), 1800)
@@ -223,20 +212,6 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
                         </div>
                     </div>
                 )}
-                {roundFlash && (
-                    <div
-                        className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
-                        aria-hidden="true"
-                    >
-                        <div className="phase-flash">
-                            <p className="phase-flash-eyebrow">Round</p>
-                            <p className="phase-flash-title">
-                                {roundLabel(roundFlash)}
-                            </p>
-                            <p className="phase-flash-sub">Get ready</p>
-                        </div>
-                    </div>
-                )}
                 {awardFlash && (
                     <div
                         className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
@@ -253,7 +228,7 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
                         </div>
                     </div>
                 )}
-                <Scoreboard game={snapshot} compact />
+                <Scoreboard game={snapshot} compact={true} />
 
                 {snapshot.status === 'pending' ? (
                     <section className="surface-card flex flex-1 flex-col items-center justify-center p-8 text-center">
