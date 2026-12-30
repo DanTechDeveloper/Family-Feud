@@ -1247,9 +1247,9 @@ class GameSessionTest extends TestCase
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[3]->answers[2]->id, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[0]->id, $game->version);
 
-        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
-        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
-        $this->assertNull($game->completed_at);
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
+        $this->assertNotNull($game->completed_at);
         $this->assertSame(4, $game->current_question_index);
         $hostFastMoney = $this->projection->host($game)['fast_money'];
         $this->assertTrue($hostFastMoney['questions'][4]['player_two']['judged']);
@@ -1257,13 +1257,11 @@ class GameSessionTest extends TestCase
         $this->assertSame(75, $hostFastMoney['player_two_total']);
         $this->assertSame(148, $hostFastMoney['combined_total']);
         $audiencePaused = $this->projection->audience($game);
-        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $audiencePaused['phase']);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $audiencePaused['phase']);
         $this->assertSame('Jam', $audiencePaused['fast_money']['questions'][4]['player_two']['text']);
         $this->assertTrue($audiencePaused['fast_money']['questions'][4]['player_two']['judged']);
         $this->assertSame(30, $audiencePaused['fast_money']['questions'][4]['player_two']['points']);
         $this->assertSame(148, $audiencePaused['fast_money']['combined_total']);
-
-        $game = $this->service->continueFastMoney($game, $game->version);
         $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
         $this->assertNotNull($game->completed_at);
@@ -1335,9 +1333,9 @@ class GameSessionTest extends TestCase
         }
         $game = $this->service->judgeFastMoneyAnswer($game, null, $game->version);
 
-        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
-        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
-        $this->assertNull($game->completed_at);
+        $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
+        $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
+        $this->assertNotNull($game->completed_at);
         $hostFastMoney = $this->projection->host($game)['fast_money'];
         $this->assertTrue($hostFastMoney['questions'][4]['player_two']['judged']);
         $this->assertTrue($hostFastMoney['questions'][4]['player_two']['no_match']);
@@ -1346,8 +1344,6 @@ class GameSessionTest extends TestCase
         $this->assertSame('Jam', $audiencePaused['fast_money']['questions'][4]['player_two']['text']);
         $this->assertTrue($audiencePaused['fast_money']['questions'][4]['player_two']['no_match']);
         $this->assertSame(0, $audiencePaused['fast_money']['questions'][4]['player_two']['points']);
-
-        $game = $this->service->continueFastMoney($game, $game->version);
         $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
     }
@@ -1455,10 +1451,6 @@ class GameSessionTest extends TestCase
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[2]->answers[1]->id, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[3]->answers[2]->id, $game->version);
         $game = $this->service->judgeFastMoneyAnswer($game, $questions[4]->answers[0]->id, $game->version);
-        $this->assertSame(GameSession::STATUS_IN_PROGRESS, $game->status);
-        $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
-
-        $game = $this->service->continueFastMoney($game, $game->version);
         $this->assertSame(GameSession::STATUS_FINISHED, $game->status);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_RESULTS, $game->phase);
 

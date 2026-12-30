@@ -579,6 +579,12 @@ class GameSessionService
 
             if ($index < $questions->count() - 1) {
                 $game->current_question_index = $index + 1;
+            } elseif ($playerNumber === 2) {
+                $game->fill([
+                    'phase' => GameSession::PHASE_FAST_MONEY_RESULTS,
+                    'status' => GameSession::STATUS_FINISHED,
+                    'completed_at' => now(),
+                ]);
             }
 
             return $this->commit($game);

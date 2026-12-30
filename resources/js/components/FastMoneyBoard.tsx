@@ -117,6 +117,11 @@ export function FastMoneyBoard({
             : pendingKeyAnswer
               ? `${pendingKeyAnswer.text} · ${pendingKeyAnswer.points} pts`
               : null
+    const pendingMismatch = Boolean(
+        pendingKeyAnswer &&
+            judgingAnswer?.text &&
+            !isAnswerMatch(judgingAnswer.text, pendingKeyAnswer.text),
+    )
     const showAnswerRows =
         !isSetup && (isHost ? isRevealPhase || isResults : true)
 
@@ -483,20 +488,21 @@ export function FastMoneyBoard({
                         </div>
                     )}
 
-                    {isHost && judgingComplete && onContinue && (
-                        <div className="mt-3 flex justify-end">
-                            <button
-                                type="button"
-                                className="btn btn-primary px-4 py-2 text-sm"
-                                disabled={busy}
-                                onClick={onContinue}
-                            >
-                                {judgingPlayer === 1
-                                    ? 'Continue to Player 2'
-                                    : 'View Fast Money results'}
-                            </button>
-                        </div>
-                    )}
+                    {isHost &&
+                        judgingComplete &&
+                        judgingPlayer === 1 &&
+                        onContinue && (
+                            <div className="mt-3 flex justify-end">
+                                <button
+                                    type="button"
+                                    className="btn btn-primary px-4 py-2 text-sm"
+                                    disabled={busy}
+                                    onClick={onContinue}
+                                >
+                                    Continue to Player 2
+                                </button>
+                            </div>
+                        )}
 
                     {isHost &&
                         !judgingComplete &&
@@ -519,77 +525,140 @@ export function FastMoneyBoard({
                                 <p className="mt-1 text-xs font-extrabold uppercase leading-snug text-board-ink/80">
                                     {judgingHostQuestion.text}
                                 </p>
-                                {pendingJudge !== undefined ? (
-                                    <div className="mt-2 rounded-xl border border-accent/45 bg-board-deep/70 p-2">
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <p className="text-xs font-bold uppercase leading-snug text-board-ink">
-                                                Reveal {judgingName} Q
-                                                {judgingHostQuestion.number}
-                                                {pendingLabel
-                                                    ? `: ${pendingLabel}`
-                                                    : ''}
-                                                ?
-                                            </p>
-                                            <div className="flex gap-1.5">
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-primary min-w-16 px-3 py-1.5 text-[0.72rem]"
-                                                    disabled={busy}
-                                                    onClick={() => {
-                                                        const choice =
-                                                            pendingJudge
-                                                        setPendingJudge(
-                                                            undefined,
-                                                        )
-                                                        onJudge(choice)
-                                                    }}
-                                                >
-                                                    YES
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-secondary min-w-16 px-3 py-1.5 text-[0.72rem]"
-                                                    disabled={busy}
-                                                    onClick={() =>
-                                                        setPendingJudge(
-                                                            undefined,
-                                                        )
-                                                    }
-                                                >
-                                                    NO
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                                        {judgingHostQuestion.answers.map(
-                                            (answer) => (
-                                                <button
+                                <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                                    {judgingHostQuestion.answers.map(
+                                        (answer) => {
+                                            const matched = isAnswerMatch(
+                                                judgingAnswer?.text,
+                                                answer.text,
+                                            )
+                                            const selected =
+                                                pendingJudge === answer.id
+                                            return (
+                                                <div
                                                     key={answer.id}
-                                                    type="button"
-                                                    className="btn btn-secondary justify-between gap-2 px-2.5 py-1.5 text-left text-xs sm:text-sm"
-                                                    disabled={busy}
-                                                    onClick={() =>
-                                                        setPendingJudge(
-                                                            answer.id,
-                                                        )
-                                                    }
+                                                    className="flex flex-col gap-1"
                                                 >
-                                                    <span className="min-w-0 break-words uppercase">
-                                                        {answer.text}
-                                                    </span>
-                                                    <span className="flex flex-none items-center gap-1.5 text-[0.62rem]">
-                                                        <span className="font-display text-sm text-accent">
-                                                            {answer.points} pts
+                                                    <button
+                                                        type="button"
+                                                        className={`btn btn-secondary justify-between gap-2 px-2.5 py-1.5 text-left text-xs sm:text-sm ${
+                                                            selected
+                                                                ? 'border-accent bg-accent/20 ring-1 ring-accent'
+                                                                : matched
+                                                                  ? 'border-emerald-400/80 bg-emerald-500/15 ring-1 ring-emerald-400/50'
+                                                                  : ''
+                                                        }`}
+                                                        disabled={busy}
+                                                        onClick={() =>
+                                                            setPendingJudge(
+                                                                answer.id,
+                                                            )
+                                                        }
+                                                    >
+                                                        <span className="min-w-0 break-words uppercase">
+                                                            {answer.text}
                                                         </span>
-                                                    </span>
-                                                </button>
-                                            ),
-                                        )}
+                                                        <span className="flex flex-none items-center gap-1.5 text-[0.62rem]">
+                                                            {matched && (
+                                                                <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-extrabold uppercase text-emerald-300">
+                                                                    Match
+                                                                </span>
+                                                            )}
+                                                            <span className="font-display text-sm text-accent">
+                                                                {answer.points}{' '}
+                                                                pts
+                                                            </span>
+                                                        </span>
+                                                    </button>
+                                                    {selected && (
+                                                        <div
+                                                            className={`rounded-xl border p-2 ${
+                                                                pendingMismatch
+                                                                    ? 'border-amber-400/80 bg-amber-500/15'
+                                                                    : 'border-accent/45 bg-board-deep/70'
+                                                            }`}
+                                                        >
+                                                            {pendingMismatch && (
+                                                                <p className="mb-1.5 text-[0.7rem] font-extrabold uppercase text-amber-300">
+                                                                    Warning:
+                                                                    &ldquo;
+                                                                    {
+                                                                        judgingAnswer?.text
+                                                                    }
+                                                                    &rdquo;
+                                                                    doesn&apos;t
+                                                                    match
+                                                                    &ldquo;
+                                                                    {
+                                                                        answer.text
+                                                                    }
+                                                                    &rdquo; —
+                                                                    continue?
+                                                                </p>
+                                                            )}
+                                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                <p className="text-xs font-bold uppercase leading-snug text-board-ink">
+                                                                    Reveal{' '}
+                                                                    {
+                                                                        judgingName
+                                                                    }{' '}
+                                                                    Q
+                                                                    {
+                                                                        judgingHostQuestion.number
+                                                                    }
+                                                                    {pendingLabel
+                                                                        ? `: ${pendingLabel}`
+                                                                        : ''}
+                                                                    ?
+                                                                </p>
+                                                                <div className="flex gap-1.5">
+                                                                    <button
+                                                                        type="button"
+                                                                        className="btn btn-primary min-w-16 px-3 py-1.5 text-[0.72rem]"
+                                                                        disabled={
+                                                                            busy
+                                                                        }
+                                                                        onClick={() => {
+                                                                            setPendingJudge(
+                                                                                undefined,
+                                                                            )
+                                                                            onJudge(
+                                                                                answer.id,
+                                                                            )
+                                                                        }}
+                                                                    >
+                                                                        YES
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="btn btn-secondary min-w-16 px-3 py-1.5 text-[0.72rem]"
+                                                                        disabled={
+                                                                            busy
+                                                                        }
+                                                                        onClick={() =>
+                                                                            setPendingJudge(
+                                                                                undefined,
+                                                                            )
+                                                                        }
+                                                                    >
+                                                                        NO
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )
+                                        },
+                                    )}
+                                    <div className="flex flex-col gap-1 sm:col-span-2">
                                         <button
                                             type="button"
-                                            className="btn btn-danger px-2.5 py-1.5 text-xs sm:col-span-2 sm:text-sm"
+                                            className={`btn btn-danger px-2.5 py-1.5 text-xs sm:text-sm ${
+                                                pendingJudge === null
+                                                    ? 'ring-2 ring-amber-400'
+                                                    : ''
+                                            }`}
                                             disabled={busy}
                                             onClick={() =>
                                                 setPendingJudge(null)
@@ -597,8 +666,48 @@ export function FastMoneyBoard({
                                         >
                                             No match · 0 pts
                                         </button>
+                                        {pendingJudge === null && (
+                                            <div className="rounded-xl border border-accent/45 bg-board-deep/70 p-2">
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <p className="text-xs font-bold uppercase leading-snug text-board-ink">
+                                                        Reveal {judgingName} Q
+                                                        {
+                                                            judgingHostQuestion.number
+                                                        }
+                                                        : No match · 0 pts?
+                                                    </p>
+                                                    <div className="flex gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-primary min-w-16 px-3 py-1.5 text-[0.72rem]"
+                                                            disabled={busy}
+                                                            onClick={() => {
+                                                                setPendingJudge(
+                                                                    undefined,
+                                                                )
+                                                                onJudge(null)
+                                                            }}
+                                                        >
+                                                            YES
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-secondary min-w-16 px-3 py-1.5 text-[0.72rem]"
+                                                            disabled={busy}
+                                                            onClick={() =>
+                                                                setPendingJudge(
+                                                                    undefined,
+                                                                )
+                                                            }
+                                                        >
+                                                            NO
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
-                                )}
+                                </div>
                             </div>
                         )}
 
@@ -611,6 +720,33 @@ export function FastMoneyBoard({
             </div>
         </section>
     )
+}
+
+function normalizeAnswerText(value: string): string {
+    return value
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+}
+
+function isAnswerMatch(
+    playerText: string | null | undefined,
+    surveyText: string,
+): boolean {
+    if (!playerText) return false
+    const player = normalizeAnswerText(playerText)
+    const survey = normalizeAnswerText(surveyText)
+    if (!player || !survey) return false
+    if (player === survey) return true
+    if (player.includes(survey) || survey.includes(player)) return true
+
+    const surveyTokens = new Set(
+        survey.split(' ').filter((token) => token.length >= 3),
+    )
+    return player
+        .split(' ')
+        .some((token) => token.length >= 3 && surveyTokens.has(token))
 }
 
 function PlayerSlot({

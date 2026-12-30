@@ -11,6 +11,38 @@ const POLL_INTERVAL_MS = 1300
 
 type AwardFlash = { eyebrow: string; title: string; sub: string }
 
+const strikeSfx =
+    typeof Audio !== 'undefined'
+        ? Object.assign(
+              new Audio('/Sound Effects/Family Feud Strike SFX.mp3'),
+              { preload: 'auto' },
+          )
+        : null
+
+const correctSfx =
+    typeof Audio !== 'undefined'
+        ? Object.assign(
+              new Audio('/Sound Effects/Family Feud Correct Sound Effect.mp3'),
+              { preload: 'auto' },
+          )
+        : null
+
+function playStrikeSfx() {
+    if (!strikeSfx) return
+    strikeSfx.currentTime = 0
+    void strikeSfx.play().catch(() => {})
+}
+
+function playCorrectSfx() {
+    if (!correctSfx) return
+    correctSfx.currentTime = 0
+    void correctSfx.play().catch(() => {})
+}
+
+function revealedCountOf(g: AudienceGame): number {
+    return (g.answers ?? []).filter((a) => a.revealed).length
+}
+
 function awardKeyOf(g: AudienceGame): string | null {
     if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
         return `award:${g.question?.number ?? 0}:${g.last_award.team_id}:${g.last_award.reason}:${g.last_award.amount}`
@@ -94,10 +126,16 @@ function AudienceLobby() {
     )
 }
 
-export default function AudienceGameShow({ game }: { game: AudienceGame | null }) {
+export default function AudienceGameShow({
+    game,
+}: {
+    game: AudienceGame | null
+}) {
     const [snapshot, setSnapshot] = useState<AudienceGame | null>(game)
     const latestVersion = useRef(game?.version ?? 0)
     const lastStrikeCount = useRef(game?.strikes ?? 0)
+    const lastRevealedCount = useRef(game ? revealedCountOf(game) : 0)
+    const lastQuestionNumber = useRef(game?.question?.number ?? null)
     const lastFastMoneyStrikeTotal = useRef(
         (game?.fast_money?.p2_strike_counts ?? []).reduce(
             (total, count) => total + count,
@@ -126,7 +164,17 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
             lastRound.current === 'main' &&
             game.strikes > lastStrikeCount.current
         ) {
-            setStrikeFlash((value) => value + 1)
+            setStrikeFlash(game.strikes)
+            playStrikeSfx()
+        }
+        const revealedCount = revealedCountOf(game)
+        if (
+            game.round === 'main' &&
+            lastRound.current === 'main' &&
+            game.question?.number === lastQuestionNumber.current &&
+            revealedCount > lastRevealedCount.current
+        ) {
+            playCorrectSfx()
         }
         const fastMoneyStrikeTotal = (
             game.fast_money?.p2_strike_counts ?? []
@@ -137,7 +185,8 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
             lastPhase.current === 'fast_money_p2_answers' &&
             fastMoneyStrikeTotal > lastFastMoneyStrikeTotal.current
         ) {
-            setStrikeFlash((value) => value + 1)
+            setStrikeFlash(1)
+            playStrikeSfx()
         }
         const awardKey = awardKeyOf(game)
         if (awardKey && awardKey !== lastAwardKey.current) {
@@ -145,13 +194,17 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
             if (flash) setAwardFlash(flash)
         }
         lastStrikeCount.current = game.strikes
+        lastRevealedCount.current = revealedCount
+        lastQuestionNumber.current = game.question?.number ?? null
         lastFastMoneyStrikeTotal.current = fastMoneyStrikeTotal
         lastPhase.current = game.phase
         lastControllingTeamId.current = game.controlling_team_id
         lastRound.current = game.round
         lastAwardKey.current = awardKey
         latestVersion.current = game.version
-        setSnapshot((current) => (current ? pickLatestGame(current, game) : game))
+        setSnapshot((current) =>
+            current ? pickLatestGame(current, game) : game,
+        )
     }, [game])
 
     useEffect(() => {
@@ -207,8 +260,39 @@ export default function AudienceGameShow({ game }: { game: AudienceGame | null }
                         className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
                         aria-hidden="true"
                     >
-                        <div className="strike-flash">
-                            <span className="strike-flash-x">X</span>
+                        <div className="flex items-center justify-center gap-3 sm:gap-4">
+                            {Array.from({ length: strikeFlash }, (_, i) => (
+                                <div
+                                    key={i}
+                                    className="strike-flash"
+                                    style={
+                                        strikeFlash === 2
+                                            ? { width: 'min(14rem, 42vw)' }
+                                            : strikeFlash >= 3
+                                              ? { width: 'min(10rem, 28vw)' }
+                                              : undefined
+                                    }
+                                >
+                                    <span
+                                        className="strike-flash-x"
+                                        style={
+                                            strikeFlash === 2
+                                                ? {
+                                                      fontSize:
+                                                          'clamp(5.5rem, 16vw, 9.5rem)',
+                                                  }
+                                                : strikeFlash >= 3
+                                                  ? {
+                                                        fontSize:
+                                                            'clamp(4rem, 11vw, 7rem)',
+                                                    }
+                                                  : undefined
+                                        }
+                                    >
+                                        X
+                                    </span>
+                                </div>
+                            ))}
                         </div>
                     </div>
                 )}
