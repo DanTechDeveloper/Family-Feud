@@ -43,6 +43,22 @@ function revealedCountOf(g: AudienceGame): number {
     return (g.answers ?? []).filter((a) => a.revealed).length
 }
 
+function fmJudgedCountsOf(g: AudienceGame): {
+    matched: number
+    noMatch: number
+} {
+    let matched = 0
+    let noMatch = 0
+    for (const q of g.fast_money?.questions ?? []) {
+        for (const slot of [q.player_one, q.player_two]) {
+            if (!slot?.judged) continue
+            if (slot.no_match) noMatch += 1
+            else matched += 1
+        }
+    }
+    return { matched, noMatch }
+}
+
 function awardKeyOf(g: AudienceGame): string | null {
     if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
         return `award:${g.question?.number ?? 0}:${g.last_award.team_id}:${g.last_award.reason}:${g.last_award.amount}`
@@ -136,6 +152,11 @@ export default function AudienceGameShow({
     const lastStrikeCount = useRef(game?.strikes ?? 0)
     const lastRevealedCount = useRef(game ? revealedCountOf(game) : 0)
     const lastQuestionNumber = useRef(game?.question?.number ?? null)
+    const initialFmJudged = game
+        ? fmJudgedCountsOf(game)
+        : { matched: 0, noMatch: 0 }
+    const lastFmMatched = useRef(initialFmJudged.matched)
+    const lastFmNoMatch = useRef(initialFmJudged.noMatch)
     const lastFastMoneyStrikeTotal = useRef(
         (game?.fast_money?.p2_strike_counts ?? []).reduce(
             (total, count) => total + count,
@@ -188,6 +209,17 @@ export default function AudienceGameShow({
             setStrikeFlash(1)
             playStrikeSfx()
         }
+        const fmJudged = fmJudgedCountsOf(game)
+        if (
+            game.round === 'fast_money' &&
+            lastRound.current === 'fast_money'
+        ) {
+            if (fmJudged.noMatch > lastFmNoMatch.current) {
+                playStrikeSfx()
+            } else if (fmJudged.matched > lastFmMatched.current) {
+                playCorrectSfx()
+            }
+        }
         const awardKey = awardKeyOf(game)
         if (awardKey && awardKey !== lastAwardKey.current) {
             const flash = awardFlashOf(game)
@@ -196,6 +228,8 @@ export default function AudienceGameShow({
         lastStrikeCount.current = game.strikes
         lastRevealedCount.current = revealedCount
         lastQuestionNumber.current = game.question?.number ?? null
+        lastFmMatched.current = fmJudged.matched
+        lastFmNoMatch.current = fmJudged.noMatch
         lastFastMoneyStrikeTotal.current = fastMoneyStrikeTotal
         lastPhase.current = game.phase
         lastControllingTeamId.current = game.controlling_team_id
