@@ -1,4 +1,4 @@
-import { memberCountLabel, roundLabel } from '../lib/game'
+import { memberCountLabel } from '../lib/game'
 import type { BaseGame } from '../types'
 
 type ScoreboardGame = BaseGame & {
@@ -87,14 +87,10 @@ export function Scoreboard({
     if (compact) {
         return (
             <>
-                <div className="mb-2 flex justify-center">
-                    <span className="chip chip-accent">
-                        {roundLabel(game.round)}
-                    </span>
-                </div>
+               
                 <section
                     aria-label="Scoreboard"
-                    className="grid grid-cols-1 gap-2 rounded-2xl border border-border/70 bg-canvas/45 p-2 sm:grid-cols-2"
+                    className={`grid gap-2 rounded-2xl border border-border/70 bg-canvas/45 p-2 ${isFastMoney ? 'grid-cols-1 sm:mx-auto sm:max-w-md' : 'grid-cols-1 sm:grid-cols-2'}`}
                 >
                     {teams.map(
                         ({
@@ -158,14 +154,9 @@ export function Scoreboard({
 
     return (
         <div>
-            <div className="mb-3 flex justify-center">
-                <span className="chip chip-accent">
-                    {roundLabel(game.round)}
-                </span>
-            </div>
             <section
                 aria-label="Scoreboard"
-                className="grid grid-cols-2 gap-3 sm:gap-4"
+                className={`grid gap-3 sm:gap-4 ${isFastMoney ? 'grid-cols-1 sm:mx-auto sm:max-w-md' : 'grid-cols-2'}`}
             >
                 {teams.map(
                     ({
