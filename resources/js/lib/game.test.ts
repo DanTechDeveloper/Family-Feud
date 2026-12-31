@@ -4,6 +4,7 @@ import {
     boardAction,
     canRevealAnswers,
     fastMoneyResultLabel,
+    isExactFastMoneyDuplicate,
     memberCountLabel,
     phaseLabel,
     pickLatestGame,
@@ -209,6 +210,16 @@ describe('game presentation helpers', () => {
             }),
         ).toBeNull()
         expect(boardAction({ ...base, phase: 'open' })).toBeNull()
+    })
+
+    it('detects only exact normalized Fast Money duplicates', () => {
+        expect(isExactFastMoneyDuplicate('blue', 'blue')).toBe(true)
+        expect(isExactFastMoneyDuplicate('  BLUE ', 'blue')).toBe(true)
+        expect(isExactFastMoneyDuplicate('asul', 'blue')).toBe(false)
+        expect(isExactFastMoneyDuplicate('blue sky', 'blue')).toBe(false)
+        expect(isExactFastMoneyDuplicate('', 'blue')).toBe(false)
+        expect(isExactFastMoneyDuplicate(null, 'blue')).toBe(false)
+        expect(isExactFastMoneyDuplicate('blue', null)).toBe(false)
     })
 
     it('keeps the highest version when polling receives a stale response', () => {

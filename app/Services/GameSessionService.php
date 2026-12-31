@@ -446,23 +446,21 @@ class GameSessionService
 
             $playerNumber = $isPlayerOne ? 1 : 2;
             $playerTwoName = $game->fast_money_player_two_name;
+            $playerOneName = $game->fast_money_player_one_name;
 
             if ($isPlayerTwo) {
                 $playerOneAnswers = $game->fastMoneyAnswers
                     ->where('player_number', 1)
                     ->keyBy('game_question_id');
-                $playerOneName = $game->fast_money_player_one_name ?? 'Player 1';
 
                 foreach ($questions as $index => $question) {
                     $playerOneAnswer = $playerOneAnswers->get($question->id);
                     if ($playerOneAnswer && mb_strtolower(trim($playerOneAnswer->text)) === mb_strtolower($normalized[$question->id])) {
                         throw new DomainException(
-                            'Nakuha na ang sagot, ano pa? Question '.($index + 1).' is already '.$playerOneName."'s answer.",
+                            'Nakuha na ang sagot, ano pa? Question '.($index + 1).' is already '.($playerOneName ?? 'Player 1')."'s answer.",
                         );
                     }
                 }
-            } else {
-                $playerOneName = $game->fast_money_player_one_name;
             }
 
             $this->captureUndo(

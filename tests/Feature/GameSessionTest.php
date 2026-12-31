@@ -1044,7 +1044,7 @@ class GameSessionTest extends TestCase
         $this->assertSame($version, $game->version);
     }
 
-    public function test_fast_money_runs_with_human_judging_duplicate_guard_and_combined_total(): void
+    public function test_fast_money_runs_with_human_judging_and_combined_total(): void
     {
         $game = $this->fastMoneyGame();
         $host = $this->projection->host($game);
@@ -1222,19 +1222,19 @@ class GameSessionTest extends TestCase
 
         $game = $this->service->submitFastMoneyAnswers(
             $game,
-            ['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'],
+            ['Asul', 'Grape', 'Honeydew', 'Ice', 'Jam'],
             $game->version,
         );
         $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
         $this->assertSame(10, $game->fastMoneyAnswers()->count());
         $audienceAfterP2Submit = $this->projection->audience($game);
         $this->assertSame('Apple', $audienceAfterP2Submit['fast_money']['questions'][0]['player_one']['text']);
-        $this->assertSame('Fig', $audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['text']);
+        $this->assertSame('Asul', $audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['text']);
         $this->assertFalse($audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['judged']);
         $this->assertNull($audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['matched_answer']);
         $this->assertSame(0, $audienceAfterP2Submit['fast_money']['questions'][0]['player_two']['points']);
         $audienceJson = json_encode($audienceAfterP2Submit, JSON_THROW_ON_ERROR);
-        foreach (['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'] as $visible) {
+        foreach (['Asul', 'Grape', 'Honeydew', 'Ice', 'Jam'] as $visible) {
             $this->assertStringContainsString($visible, $audienceJson);
         }
         foreach (['Fast Money Question 1', 'Fast Money 1 Answer 2'] as $forbidden) {

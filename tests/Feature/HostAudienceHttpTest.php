@@ -399,7 +399,13 @@ class HostAudienceHttpTest extends TestCase
                     'Beta Member 2',
                     'Beta Member 3',
                     'Beta Member 4',
-                ]));
+                ])
+                ->has('games', 1)
+                ->where('games.0.id', $game->id)
+                ->where('games.0.title', 'Audience Safe Survey')
+                ->where('games.0.audience_url', route('audience.games.show', $game))
+                ->missing('games.0.host_url')
+                ->missing('games.0.teams.0.members'));
 
         $content = $response->getContent();
         $this->assertIsString($content);
@@ -415,7 +421,9 @@ class HostAudienceHttpTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Audience/GameShow')
-                ->where('game', null));
+                ->where('game', null)
+                ->has('games', 1)
+                ->where('games.0.id', $game->id));
 
         $this->get('/audience/games/-1')
             ->assertOk()
@@ -846,14 +854,14 @@ class HostAudienceHttpTest extends TestCase
 
         $post([
             'action' => 'submit_fast_money_answers',
-            'answers' => ['Fig', 'Grape', 'Honeydew', 'Ice', 'Jam'],
+            'answers' => ['Asul', 'Grape', 'Honeydew', 'Ice', 'Jam'],
         ])->assertRedirect($showUrl);
         $this->assertSame(GameSession::PHASE_FAST_MONEY_P2_REVEAL, $game->phase);
 
         $audienceResponse = $this->get(route('audience.games.show', $game));
         $audienceResponse->assertInertia(fn (Assert $page) => $page
             ->where('game.fast_money.questions.0.player_one.text', 'Apple')
-            ->where('game.fast_money.questions.0.player_two.text', 'Fig')
+            ->where('game.fast_money.questions.0.player_two.text', 'Asul')
             ->where('game.fast_money.questions.0.player_two.judged', false)
             ->where('game.fast_money.questions.0.player_two.points', 0)
             ->missing('game.fast_money.questions.0.text')

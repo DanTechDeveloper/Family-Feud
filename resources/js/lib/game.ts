@@ -51,20 +51,6 @@ export function memberCountLabel(count: number): string {
     return `${count} ${count === 1 ? 'member' : 'members'}`
 }
 
-export function roundLabel(round: string): string {
-    switch (round) {
-        case 'main':
-            return 'Main Game'
-        case 'fast_money':
-            return 'Fast Money'
-        default:
-            // Capitalize words, replace underscores with spaces
-            return round
-                .replace(/_/g, ' ')
-                .replace(/\b\w/g, (c) => c.toUpperCase())
-    }
-}
-
 export function phaseLabel(phase: GamePhase): string {
     if (phase === 'awaiting_reveal') return 'Reveal answer'
     if (phase === 'awaiting_team') return 'Who got the answer?'
@@ -91,24 +77,6 @@ export function canRevealAnswers(phase: GamePhase): boolean {
     return phase === 'awaiting_reveal' || phase === 'open'
 }
 
-export function awardSummary(
-    game: Pick<BaseGame, 'teams' | 'last_award'>,
-): string | null {
-    const award = game.last_award
-    if (!award) return null
-
-    const name = teamName(game.teams, award.team_id)
-    const points = `${award.amount} ${award.amount === 1 ? 'point' : 'points'}`
-
-    if (award.reason === 'cleared') {
-        return `${name} cleared the board for ${points}.`
-    }
-    if (award.reason === 'steal') {
-        return `${name} stole the bank for ${points}.`
-    }
-    return `${name} keeps the bank after the failed steal for ${points}.`
-}
-
 export function winnerNames(
     game: Pick<BaseGame, 'teams' | 'winner_team_ids'>,
 ): string[] {
@@ -122,4 +90,13 @@ export function pickLatestGame(
     incoming: AudienceGame,
 ): AudienceGame {
     return incoming.version >= current.version ? incoming : current
+}
+
+export function isExactFastMoneyDuplicate(
+    playerText: string | null | undefined,
+    playerOneText: string | null | undefined,
+): boolean {
+    const player = playerText?.trim().toLowerCase() ?? ''
+    const playerOne = playerOneText?.trim().toLowerCase() ?? ''
+    return player !== '' && player === playerOne
 }

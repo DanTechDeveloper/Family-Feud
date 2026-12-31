@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { phaseLabel } from '../lib/game'
+import { isExactFastMoneyDuplicate, phaseLabel } from '../lib/game'
 import type {
     AudienceGame,
     FastMoneyHostQuestion,
@@ -46,14 +46,10 @@ export function FastMoneyBoard({
     const teamMembers = hostGame?.fast_money?.team_members ?? []
     const canPickMembers = teamMembers.length >= 2
     const [playerOneName, setPlayerOneName] = useState(
-        hostGame?.fast_money?.player_one_name ??
-            teamMembers[0] ??
-            '',
+        hostGame?.fast_money?.player_one_name ?? teamMembers[0] ?? '',
     )
     const [playerTwoName, setPlayerTwoName] = useState(
-        hostGame?.fast_money?.player_two_name ??
-            teamMembers[1] ??
-            '',
+        hostGame?.fast_money?.player_two_name ?? teamMembers[1] ?? '',
     )
     const [answers, setAnswers] = useState<string[]>(() =>
         (fastMoney?.questions ?? []).map(() => ''),
@@ -119,11 +115,20 @@ export function FastMoneyBoard({
               : null
     const pendingMismatch = Boolean(
         pendingKeyAnswer &&
-            judgingAnswer?.text &&
-            !isAnswerMatch(judgingAnswer.text, pendingKeyAnswer.text),
+        judgingAnswer?.text &&
+        !isAnswerMatch(judgingAnswer.text, pendingKeyAnswer.text),
     )
     const showAnswerRows =
         !isSetup && (isHost ? isRevealPhase || isResults : true)
+    const hasDuplicateAnswers =
+        isHost &&
+        isP2Answers &&
+        fastMoney.questions.some((question, index) =>
+            isExactFastMoneyDuplicate(
+                answers[index],
+                (question as FastMoneyHostQuestion).player_one?.text,
+            ),
+        )
 
     function submitSetup(event: FormEvent) {
         event.preventDefault()
@@ -136,7 +141,7 @@ export function FastMoneyBoard({
 
     function submitAnswers(event: FormEvent) {
         event.preventDefault()
-        if (busy) return
+        if (busy || hasDuplicateAnswers) return
         onSubmitAnswers?.(answers.map((answer) => answer.trim()))
     }
 
@@ -187,7 +192,6 @@ export function FastMoneyBoard({
                         <h2 className="board-question text-[1.2rem] uppercase sm:text-[1.5rem]">
                             {fastMoney.team_name ?? 'Fast Money'}
                         </h2>
-        
                     </div>
 
                     {isSetup &&
@@ -347,6 +351,12 @@ export function FastMoneyBoard({
                                         question as FastMoneyHostQuestion
                                     const strikeCount =
                                         fastMoney.p2_strike_counts[index] ?? 0
+                                    const duplicate =
+                                        isP2Answers &&
+                                        isExactFastMoneyDuplicate(
+                                            answers[index],
+                                            hostQuestion.player_one?.text,
+                                        )
                                     return (
                                         <div
                                             key={question.number}
@@ -399,6 +409,15 @@ export function FastMoneyBoard({
                                                             required
                                                             maxLength={150}
                                                             disabled={busy}
+                                                            aria-invalid={
+                                                                duplicate ||
+                                                                undefined
+                                                            }
+                                                            aria-describedby={
+                                                                duplicate
+                                                                    ? `fm_answer_error_${index}`
+                                                                    : undefined
+                                                            }
                                                             placeholder={`What ${enteringPlayerName} said`}
                                                         />
                                                         {isP2Answers && (
@@ -433,6 +452,19 @@ export function FastMoneyBoard({
                                                             </>
                                                         )}
                                                     </div>
+                                                    {duplicate && (
+                                                        <p
+                                                            id={`fm_answer_error_${index}`}
+                                                            role="alert"
+                                                            className="error-banner mt-1.5"
+                                                        >
+                                                            Nakuha na ang sagot,
+                                                            ano pa? Question{' '}
+                                                            {question.number} is
+                                                            already {p1Name}
+                                                            &apos;s answer.
+                                                        </p>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>
@@ -442,7 +474,7 @@ export function FastMoneyBoard({
                             <button
                                 type="submit"
                                 className="btn btn-primary w-full sm:w-auto"
-                                disabled={busy}
+                                disabled={busy || hasDuplicateAnswers}
                             >
                                 Submit answers
                             </button>

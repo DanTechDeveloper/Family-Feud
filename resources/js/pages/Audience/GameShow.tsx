@@ -4,12 +4,20 @@ import { Brand } from '../../components/Brand'
 import { FastMoneyBoard } from '../../components/FastMoneyBoard'
 import { GameBoard } from '../../components/GameBoard'
 import { Scoreboard } from '../../components/Scoreboard'
-import { pickLatestGame, roundLabel, teamName } from '../../lib/game'
-import type { AudienceGame } from '../../types'
+import { phaseLabel, pickLatestGame, statusLabel } from '../../lib/game'
+import type { AudienceGame, GamePhase, GameStatus, GameTeam } from '../../types'
 
 const POLL_INTERVAL_MS = 1300
 
-type AwardFlash = { eyebrow: string; title: string; sub: string }
+interface AudienceGameSummary {
+    id: number
+    title: string
+    status: GameStatus
+    phase: GamePhase
+    teams: Pick<GameTeam, 'id' | 'name' | 'score'>[]
+    started_at: string | null
+    audience_url: string
+}
 
 const strikeSfx =
     typeof Audio !== 'undefined'
@@ -58,71 +66,13 @@ function fmJudgedCountsOf(g: AudienceGame): {
     }
     return { matched, noMatch }
 }
-
-function awardKeyOf(g: AudienceGame): string | null {
-    if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
-        return `award:${g.question?.number ?? 0}:${g.last_award.team_id}:${g.last_award.reason}:${g.last_award.amount}`
-    }
-    if (g.status === 'finished') {
-        return `finished:${g.version}:${g.round}`
-    }
-    if (g.round === 'fast_money' && g.phase === 'fast_money_results') {
-        return `fm:${g.version}`
-    }
-    return null
-}
-
-function awardFlashOf(g: AudienceGame): AwardFlash | null {
-    if (g.round === 'main' && g.phase === 'question_over' && g.last_award) {
-        const team = teamName(g.teams, g.last_award.team_id)
-        const points = g.last_award.amount
-        if (g.last_award.reason === 'steal') {
-            return {
-                eyebrow: 'Steal!',
-                title: team,
-                sub: `Takes ${points} pts`,
-            }
-        }
-        if (g.last_award.reason === 'steal_failed') {
-            return {
-                eyebrow: 'Steal failed',
-                title: team,
-                sub: `Keeps ${points} pts`,
-            }
-        }
-        return {
-            eyebrow: 'Board cleared!',
-            title: team,
-            sub: `Wins ${points} pts`,
-        }
-    }
-    if (
-        g.round === 'fast_money' &&
-        (g.phase === 'fast_money_results' || g.status === 'finished')
-    ) {
-        const team = g.fast_money?.team_name ?? 'Fast Money'
-        const total = g.fast_money?.combined_total ?? 0
-        return { eyebrow: 'Fast Money', title: team, sub: `${total} pts total` }
-    }
-    if (g.status === 'finished') {
-        const winners = g.teams
-            .filter((t) => g.winner_team_ids.includes(t.id))
-            .map((t) => t.name)
-        if (winners.length > 1) {
-            return {
-                eyebrow: 'Game over',
-                title: 'Tie game',
-                sub: winners.join(' & '),
-            }
-        }
-        if (winners.length === 1) {
-            return { eyebrow: 'Game over', title: winners[0], sub: 'Winner!' }
-        }
-    }
-    return null
-}
-
-function AudienceLobby() {
+function AudienceLobby({
+    games,
+    onShowSessions,
+}: {
+    games: AudienceGameSummary[]
+    onShowSessions: () => void
+}) {
     return (
         <div className="flex min-h-dvh flex-col">
             <Head title="Family Feud · Audience" />
@@ -136,6 +86,120 @@ function AudienceLobby() {
                     <p className="mt-3 max-w-md text-sm font-semibold text-ink-muted sm:text-base">
                         The board will appear here when the host is ready.
                     </p>
+                    {games.length > 0 && (
+                        <button
+                            type="button"
+                            className="btn btn-secondary mt-6"
+                            onClick={onShowSessions}
+                        >
+                            View game sessions
+                        </button>
+                    )}
+                </section>
+            </main>
+        </div>
+    )
+}
+
+function AudienceSessions({
+    games,
+    currentGameId,
+    onClose,
+}: {
+    games: AudienceGameSummary[]
+    currentGameId: number | null
+    onClose?: () => void
+}) {
+    return (
+        <div className="flex min-h-dvh flex-col">
+            <Head title="Family Feud · Sessions" />
+            <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-5 pb-8 sm:px-8">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div>
+                        <p className="eyebrow">Audience display</p>
+                        <h1 className="mt-1 font-display text-3xl uppercase text-ink">
+                            Game sessions
+                        </h1>
+                    </div>
+                    {onClose && (
+                        <button
+                            type="button"
+                            className="btn btn-ghost"
+                            onClick={onClose}
+                        >
+                            ← Back to game
+                        </button>
+                    )}
+                </div>
+                <section className="surface-card p-5 sm:p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 className="font-display text-xl uppercase text-ink">
+                            Sessions
+                        </h2>
+                        <span className="chip">{games.length}</span>
+                    </div>
+                    {games.length === 0 ? (
+                        <p className="mt-4 text-sm text-ink-muted">
+                            No game sessions yet.
+                        </p>
+                    ) : (
+                        <ul className="mt-4 space-y-3">
+                            {games.map((session) => (
+                                <li
+                                    key={session.id}
+                                    className="rounded-2xl border border-border bg-canvas/40 p-4"
+                                >
+                                    <div className="flex flex-wrap items-start justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <p className="eyebrow">
+                                                {session.title}
+                                            </p>
+                                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                                                <h3 className="text-lg font-extrabold text-ink">
+                                                    {session.teams
+                                                        .map(
+                                                            (team) =>
+                                                                `${team.name} ${team.score}`,
+                                                        )
+                                                        .join(' vs ')}
+                                                </h3>
+                                                <span className="chip">
+                                                    {statusLabel(
+                                                        session.status,
+                                                    )}
+                                                    {session.status ===
+                                                        'in_progress' &&
+                                                    session.phase
+                                                        ? ` · ${phaseLabel(session.phase)}`
+                                                        : ''}
+                                                </span>
+                                                {session.id ===
+                                                    currentGameId && (
+                                                    <span className="chip chip-accent">
+                                                        Current
+                                                    </span>
+                                                )}
+                                            </div>
+                                            {session.started_at && (
+                                                <p className="mt-2 text-xs font-semibold text-ink-faint">
+                                                    Started{' '}
+                                                    {new Date(
+                                                        session.started_at,
+                                                    ).toLocaleString()}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <a
+                                            href={session.audience_url}
+                                            className="btn btn-primary min-h-10 px-4 py-1.5 text-sm"
+                                        >
+                                            Open audience
+                                        </a>
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
                 </section>
             </main>
         </div>
@@ -144,8 +208,10 @@ function AudienceLobby() {
 
 export default function AudienceGameShow({
     game,
+    games = [],
 }: {
     game: AudienceGame | null
+    games?: AudienceGameSummary[]
 }) {
     const [snapshot, setSnapshot] = useState<AudienceGame | null>(game)
     const latestVersion = useRef(game?.version ?? 0)
@@ -166,13 +232,12 @@ export default function AudienceGameShow({
     const lastPhase = useRef(game?.phase ?? null)
     const lastControllingTeamId = useRef(game?.controlling_team_id ?? null)
     const lastRound = useRef(game?.round ?? null)
-    const lastAwardKey = useRef<string | null>(game ? awardKeyOf(game) : null)
     const teamFlashTimer = useRef<number | null>(null)
     const [strikeFlash, setStrikeFlash] = useState(0)
-    const [awardFlash, setAwardFlash] = useState<AwardFlash | null>(null)
     const [connection, setConnection] = useState<'live' | 'reconnecting'>(
         'live',
     )
+    const [showSessions, setShowSessions] = useState(false)
 
     useEffect(() => {
         if (!game) {
@@ -210,21 +275,14 @@ export default function AudienceGameShow({
             playStrikeSfx()
         }
         const fmJudged = fmJudgedCountsOf(game)
-        if (
-            game.round === 'fast_money' &&
-            lastRound.current === 'fast_money'
-        ) {
+        if (game.round === 'fast_money' && lastRound.current === 'fast_money') {
             if (fmJudged.noMatch > lastFmNoMatch.current) {
                 playStrikeSfx()
             } else if (fmJudged.matched > lastFmMatched.current) {
                 playCorrectSfx()
             }
         }
-        const awardKey = awardKeyOf(game)
-        if (awardKey && awardKey !== lastAwardKey.current) {
-            const flash = awardFlashOf(game)
-            if (flash) setAwardFlash(flash)
-        }
+
         lastStrikeCount.current = game.strikes
         lastRevealedCount.current = revealedCount
         lastQuestionNumber.current = game.question?.number ?? null
@@ -234,7 +292,6 @@ export default function AudienceGameShow({
         lastPhase.current = game.phase
         lastControllingTeamId.current = game.controlling_team_id
         lastRound.current = game.round
-        lastAwardKey.current = awardKey
         latestVersion.current = game.version
         setSnapshot((current) =>
             current ? pickLatestGame(current, game) : game,
@@ -246,11 +303,6 @@ export default function AudienceGameShow({
         const timer = window.setTimeout(() => setStrikeFlash(0), 1200)
         return () => window.clearTimeout(timer)
     }, [strikeFlash])
-    useEffect(() => {
-        if (!awardFlash) return
-        const timer = window.setTimeout(() => setAwardFlash(null), 1800)
-        return () => window.clearTimeout(timer)
-    }, [awardFlash])
 
     useEffect(() => {
         return () => {
@@ -263,7 +315,7 @@ export default function AudienceGameShow({
     usePoll(
         POLL_INTERVAL_MS,
         () => ({
-            only: ['game'],
+            only: ['game', 'games'],
             preserveState: true,
             preserveScroll: true,
             showProgress: false,
@@ -281,8 +333,23 @@ export default function AudienceGameShow({
         },
     )
 
+    if (showSessions) {
+        return (
+            <AudienceSessions
+                games={games}
+                currentGameId={snapshot?.id ?? null}
+                onClose={snapshot ? () => setShowSessions(false) : undefined}
+            />
+        )
+    }
+
     if (!snapshot) {
-        return <AudienceLobby />
+        return (
+            <AudienceLobby
+                games={games}
+                onShowSessions={() => setShowSessions(true)}
+            />
+        )
     }
 
     return (
@@ -330,22 +397,15 @@ export default function AudienceGameShow({
                         </div>
                     </div>
                 )}
-                {awardFlash && (
-                    <div
-                        className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
-                        aria-hidden="true"
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                        type="button"
+                        className="btn btn-ghost min-h-9 px-3 py-1.5 text-sm"
+                        onClick={() => setShowSessions(true)}
                     >
-                        <div className="phase-flash">
-                            <p className="phase-flash-eyebrow">
-                                {awardFlash.eyebrow}
-                            </p>
-                            <p className="phase-flash-title">
-                                {awardFlash.title}
-                            </p>
-                            <p className="phase-flash-sub">{awardFlash.sub}</p>
-                        </div>
-                    </div>
-                )}
+                        ← Back to sessions
+                    </button>
+                </div>
                 <Scoreboard game={snapshot} compact={true} />
 
                 {snapshot.status === 'pending' ? (
